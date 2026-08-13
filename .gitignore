@@ -1,0 +1,21 @@
+# Node
+node_modules/
+dist/
+*.log
+
+# Entorno / secretos
+.env
+.env.local
+
+# Android
+android/.gradle/
+android/local.properties
+android/*.iml
+android/.idea/
+android/build/
+android/app/build/
+android/captures/
+
+# OS
+.DS_Store
+Thumbs.db
