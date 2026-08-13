@@ -17,10 +17,37 @@ export interface ToolCallRequest {
   id: string;
 }
 
-export interface AIMessage {
-  role: "user" | "assistant";
+/** Mensaje simple del usuario, en texto plano */
+export interface UserMessage {
+  role: "user";
   content: string;
 }
+
+/**
+ * Turno del asistente: puede traer texto, tool calls solicitadas, o ambos
+ * (algunos modelos explican brevemente antes de pedir una Tool).
+ */
+export interface AssistantMessage {
+  role: "assistant";
+  content?: string;
+  toolCalls?: ToolCallRequest[];
+}
+
+/**
+ * Resultado de haber ejecutado una Tool, para devolverlo al modelo.
+ * Cada proveedor lo traduce a su formato nativo (bloque tool_result en
+ * Anthropic, functionResponse en Gemini), en vez de meterlo como texto plano.
+ */
+export interface ToolResultMessage {
+  role: "tool_result";
+  toolCallId: string;
+  toolName: string;
+  /** Resultado serializado como string (normalmente JSON.stringify de la Tool) */
+  content: string;
+  isError?: boolean;
+}
+
+export type AIMessage = UserMessage | AssistantMessage | ToolResultMessage;
 
 export interface AIResponse {
   /** Texto de respuesta directo del modelo, si lo hay */

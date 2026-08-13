@@ -1,5 +1,7 @@
+import { describe, it, expect } from "@jest/globals";
 import { runAgent } from "../src/agent/agent.js";
 import { MockProvider } from "./mocks/MockProvider.js";
+import type { ToolResultMessage } from "../src/ai/providers/AIProvider.js";
 
 describe("runAgent", () => {
   it("devuelve el texto directo cuando el modelo no pide ninguna Tool", async () => {
@@ -25,13 +27,15 @@ describe("runAgent", () => {
     const reply = await runAgent(provider, "¿qué hora es?");
 
     expect(reply).toBe("Son las 3 de la tarde.");
-    // Primera llamada: mensaje del usuario. Segunda llamada: incluye el resultado de la Tool.
     expect(provider.calls).toHaveLength(2);
-    const secondCallText = provider.calls[1].messages.at(-1)?.content ?? "";
-    expect(secondCallText).toContain("getTime");
+    const lastMessage = provider.calls[1].messages.at(-1) as ToolResultMessage;
+    expect(lastMessage.role).toBe("tool_result");
+    expect(lastMessage.toolName).toBe("getTime");
+    expect(lastMessage.toolCallId).toBe("call_1");
+    expect(JSON.parse(lastMessage.content)).toHaveProperty("iso");
   });
 
-  it("informa el error si una Tool solicitada no existe", async () => {
+  it("informa el error si una Tool solicitada no existe, sin romper el flujo", async () => {
     const provider = new MockProvider([
       {
         stopReason: "tool_use",
@@ -43,7 +47,88 @@ describe("runAgent", () => {
     const reply = await runAgent(provider, "haz algo raro");
 
     expect(reply).toBe("No pude completar esa acción.");
-    const secondCallText = provider.calls[1].messages.at(-1)?.content ?? "";
-    expect(secondCallText).toContain("Error ejecutando toolInexistente");
+    const lastMessage = provider.calls[1].messages.at(-1) as ToolResultMessage;
+    expect(lastMessage.isError).toBe(true);
+    expect(JSON.parse(lastMessage.content).error).toContain("toolInexistente");
   });
+
+  it("encadena varias rondas de Tools si el modelo lo pide", async () => {
+    const provider = new MockProvider([
+      {
+        stopReason: "tool_use",
+        toolCalls: [{ id: "call_1", name: "getTime", input: {} }],
+      },
+      {
+        stopReason: "tool_use",
+        toolCalls: [{ id: "call_2", name: "getTime", input: {} }],
+      },
+      { text: "Listo, ya lo revisé dos veces.", stopReason: "end_turn" },
+    ]);
+
+    const reply = await runAgent(provider, "revisa la hora dos veces");
+
+    expect(reply).toBe("Listo, ya lo revisé dos veces.");
+    expect(provider.calls).toHaveLength(3);
+  });
+
+  it("corta el ciclo si el modelo pide Tools indefinidamente (salvaguarda)", async () => {
+    const infiniteToolCalls = Array.from({ length: 10 }, () => ({
+      stopReason: "tool_use" as const,
+      toolCalls: [{ id: "call_x", name: "getTime", input: {} }],
+    }));
+    const provider = new MockProvider(infiniteToolCalls);
+
+    const reply = await runAgent(provider, "entra en loop");
+
+    expect(reply).toContain("No pude completar la solicitud");
+    expect(provider.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it("devuelve una respuesta controlada si el modelo indica tool_use pero no proporciona Tools", async () => {
+  const provider = new MockProvider([
+    {
+      stopReason: "tool_use",
+      text: "No pude decidir qué herramienta usar.",
+    },
+  ]);
+
+  const reply = await runAgent(provider, "haz algo");
+
+  expect(reply).toBe("No pude decidir qué herramienta usar.");
+  expect(provider.calls).toHaveLength(1);
+});
+
+it("devuelve una respuesta controlada si el modelo termina sin texto", async () => {
+  const provider = new MockProvider([
+    {
+      stopReason: "end_turn",
+    },
+  ]);
+
+  const reply = await runAgent(provider, "hola");
+
+  expect(reply).toBe("(sin respuesta)");
+  expect(provider.calls).toHaveLength(1);
+});
+
+it("envía las definiciones de Tools disponibles al Provider", async () => {
+  const provider = new MockProvider([
+    {
+      text: "Son las 3 de la tarde.",
+      stopReason: "end_turn",
+    },
+  ]);
+
+  await runAgent(provider, "¿qué hora es?");
+
+  expect(provider.calls).toHaveLength(1);
+  expect(provider.calls[0].tools).toBeDefined();
+  expect(provider.calls[0].tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "getTime",
+      }),
+    ])
+  );
+});
 });

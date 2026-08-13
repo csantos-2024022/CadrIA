@@ -27,15 +27,49 @@ export class GeminiProvider implements AIProvider {
     this.model = model;
   }
 
+  /**
+   * Traduce nuestros AIMessage genéricos al formato de "contents" de Gemini.
+   * Turno del modelo con function call: role "model", parts con functionCall.
+   * Respuesta de una tool: role "user", parts con functionResponse.
+   */
+  private toGeminiContents(messages: AIMessage[]) {
+    return messages.map((m) => {
+      if (m.role === "user") {
+        return { role: "user", parts: [{ text: m.content }] };
+      }
+
+      if (m.role === "assistant") {
+        const parts: Record<string, unknown>[] = [];
+        if (m.content) parts.push({ text: m.content });
+        for (const call of m.toolCalls ?? []) {
+          parts.push({ functionCall: { name: call.name, args: call.input } });
+        }
+        return { role: "model", parts };
+      }
+
+      // tool_result
+      return {
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              name: m.toolName,
+              response: m.isError
+                ? { error: m.content }
+                : { content: m.content },
+            },
+          },
+        ],
+      };
+    });
+  }
+
   async complete(params: {
     messages: AIMessage[];
     systemPrompt?: string;
     tools?: ToolDefinition[];
   }): Promise<AIResponse> {
-    const contents = params.messages.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    }));
+    const contents = this.toGeminiContents(params.messages);
 
     const tools = params.tools?.length
       ? [

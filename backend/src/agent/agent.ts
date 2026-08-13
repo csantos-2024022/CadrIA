@@ -7,9 +7,18 @@ Usa las Tools disponibles cuando la pregunta lo requiera; no inventes datos
 que una Tool podría darte con certeza (hora, batería, notificaciones, etc).`;
 
 /**
- * Ciclo simple de un solo agente (ver sección 8 del documento):
- * el modelo decide si responde directo o pide una Tool; si pide una Tool,
- * la ejecutamos nosotros y le devolvemos el resultado para que dé la respuesta final.
+ * Límite de rondas de Tool Calling en un mismo turno. Es una salvaguarda:
+ * si un modelo entrara en un ciclo pidiendo Tools sin avanzar, esto corta
+ * la ejecución en vez de dejarla correr indefinidamente (ver sección 11
+ * del documento: control de acciones, límites explícitos).
+ */
+const MAX_TOOL_ROUNDS = 5;
+
+/**
+ * Ciclo del agente (ver sección 8 del documento): el modelo decide si
+ * responde directo o pide una o varias Tools; nosotros las ejecutamos y
+ * le devolvemos el resultado en el formato nativo del proveedor, hasta
+ * que el modelo dé una respuesta final en texto.
  */
 export async function runAgent(
   provider: AIProvider,
@@ -17,36 +26,46 @@ export async function runAgent(
 ): Promise<string> {
   const messages: AIMessage[] = [{ role: "user", content: userMessage }];
 
-  const first = await provider.complete({
-    messages,
-    systemPrompt: SYSTEM_PROMPT,
-    tools: toolDefinitions,
-  });
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const response = await provider.complete({
+      messages,
+      systemPrompt: SYSTEM_PROMPT,
+      tools: toolDefinitions,
+    });
 
-  if (first.stopReason !== "tool_use" || !first.toolCalls?.length) {
-    return first.text ?? "(sin respuesta)";
-  }
+    if (response.stopReason !== "tool_use" || !response.toolCalls?.length) {
+      return response.text ?? "(sin respuesta)";
+    }
 
-  // Ejecutamos cada tool solicitada y armamos el resultado como texto simple.
-  // (En V0.2 esto se formalizará como tool_result nativo del proveedor.)
-  const toolResults: string[] = [];
-  for (const call of first.toolCalls) {
-    try {
-      const result = await executeTool(call.name, call.input);
-      toolResults.push(`Resultado de ${call.name}: ${JSON.stringify(result)}`);
-    } catch (err) {
-      toolResults.push(`Error ejecutando ${call.name}: ${(err as Error).message}`);
+    // Registramos el turno del asistente (lo que dijo + qué Tools pidió).
+    messages.push({
+      role: "assistant",
+      content: response.text,
+      toolCalls: response.toolCalls,
+    });
+
+    // Ejecutamos cada Tool solicitada y devolvemos el resultado en formato
+    // tool_result nativo, no como texto plano.
+    for (const call of response.toolCalls) {
+      try {
+        const result = await executeTool(call.name, call.input);
+        messages.push({
+          role: "tool_result",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify(result),
+        });
+      } catch (err) {
+        messages.push({
+          role: "tool_result",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify({ error: (err as Error).message }),
+          isError: true,
+        });
+      }
     }
   }
 
-  const second = await provider.complete({
-    messages: [
-      ...messages,
-      { role: "assistant", content: first.text ?? "" },
-      { role: "user", content: toolResults.join("\n") },
-    ],
-    systemPrompt: SYSTEM_PROMPT,
-  });
-
-  return second.text ?? "(sin respuesta)";
+  return "No pude completar la solicitud tras varios intentos con herramientas. Intenta reformular tu pregunta.";
 }
