@@ -1,5 +1,9 @@
 import type { ToolDefinition } from "../ai/providers/AIProvider.js";
 import { getTimeDefinition, getTime } from "./system/getTime.js";
+import { rememberFactDefinition, rememberFact } from "./memory/rememberFact.js";
+import { listMemoriesDefinition, listMemories } from "./memory/listMemories.js";
+import { forgetMemoryDefinition, forgetMemory } from "./memory/forgetMemory.js";
+import { getRecentNotificationsDefinition, getRecentNotifications } from "./notifications/getRecentNotifications.js";
 
 /**
  * Registro central: cada Tool nueva se agrega aquí una sola vez.
@@ -9,10 +13,20 @@ import { getTimeDefinition, getTime } from "./system/getTime.js";
 
 type ToolHandler = (input: Record<string, unknown>) => unknown | Promise<unknown>;
 
-export const toolDefinitions: ToolDefinition[] = [getTimeDefinition];
+export const toolDefinitions: ToolDefinition[] = [
+  getTimeDefinition,
+  rememberFactDefinition,
+  listMemoriesDefinition,
+  forgetMemoryDefinition,
+  getRecentNotificationsDefinition,   // ← nuevo
+];
 
 export const toolHandlers: Record<string, ToolHandler> = {
   getTime: () => getTime(),
+  rememberFact: (input) => rememberFact(input as { content: string }),
+  listMemories: () => listMemories(),
+  forgetMemory: (input) => forgetMemory(input as { id: number }),
+  getRecentNotifications: (input) => getRecentNotifications(input as { limit?: number }), // ← nuevo
 };
 
 export async function executeTool(
@@ -25,3 +39,4 @@ export async function executeTool(
   }
   return handler(input);
 }
+

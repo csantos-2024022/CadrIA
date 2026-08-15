@@ -1,5 +1,7 @@
 import { buildApp } from "../src/app.js";
 import { MockProvider } from "./mocks/MockProvider.js";
+import { describe, it, expect } from "@jest/globals";
+
 
 describe("GET /health", () => {
   it("responde ok con el nombre del proveedor activo", async () => {

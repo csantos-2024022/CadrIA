@@ -42,7 +42,19 @@ export class GeminiProvider implements AIProvider {
         const parts: Record<string, unknown>[] = [];
         if (m.content) parts.push({ text: m.content });
         for (const call of m.toolCalls ?? []) {
-          parts.push({ functionCall: { name: call.name, args: call.input } });
+          const part: Record<string, unknown> = {
+            functionCall: { name: call.name, args: call.input },
+          };
+          // Gemini 3 exige devolver el thoughtSignature exactamente como se
+          // recibió, o rechaza la petición con 400 INVALID_ARGUMENT.
+          // Ver: https://ai.google.dev/gemini-api/docs/thought-signatures
+          const providerData = call.providerData as
+            | { thoughtSignature?: string }
+            | undefined;
+          if (providerData?.thoughtSignature) {
+            part.thoughtSignature = providerData.thoughtSignature;
+          }
+          parts.push(part);
         }
         return { role: "model", parts };
       }
@@ -95,13 +107,21 @@ export class GeminiProvider implements AIProvider {
     const candidate = response.candidates?.[0];
     const parts = candidate?.content?.parts ?? [];
 
+
     const toolCalls: ToolCallRequest[] = parts
       .filter((p) => "functionCall" in p && p.functionCall)
-      .map((p, i) => ({
-        id: `call_${i}`,
-        name: p.functionCall!.name ?? "",
-        input: (p.functionCall!.args ?? {}) as Record<string, unknown>,
-      }));
+      .map((p, i) => {
+        // El campo puede no estar en los tipos del SDK todavía (es muy
+        // reciente); lo leemos igual, viene tal cual en la respuesta JSON.
+        const thoughtSignature = (p as { thoughtSignature?: string })
+          .thoughtSignature;
+        return {
+          id: `call_${i}`,
+          name: p.functionCall!.name ?? "",
+          input: (p.functionCall!.args ?? {}) as Record<string, unknown>,
+          providerData: thoughtSignature ? { thoughtSignature } : undefined,
+        };
+      });
 
     const text = parts
       .filter((p) => "text" in p && p.text)

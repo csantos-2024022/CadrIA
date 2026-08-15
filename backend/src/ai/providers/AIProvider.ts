@@ -15,6 +15,12 @@ export interface ToolCallRequest {
   name: string;
   input: Record<string, unknown>;
   id: string;
+  /**
+   * Espacio para que un proveedor guarde datos propios que debe devolver
+   * intactos en el siguiente turno (ej. thoughtSignature de Gemini 3).
+   * El agente lo trata como opaco: nunca lo lee ni lo modifica.
+   */
+  providerData?: unknown;
 }
 
 /** Mensaje simple del usuario, en texto plano */
