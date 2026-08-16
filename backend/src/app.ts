@@ -2,6 +2,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { AIProvider } from "./ai/providers/AIProvider.js";
 import { chatRoutes } from "./routes/chat.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { oauthRoutes } from "./routes/oauth.js";
+
 /**
  * Construye la app de Fastify sin arrancar el servidor (sin abrir puerto).
  * Separado de server.ts para poder inyectar requests en los tests
@@ -32,6 +34,7 @@ export async function buildApp(
 
   await chatRoutes(app, provider);
     await notificationRoutes(app);
+    await oauthRoutes(app);
 
   return app;
 }

@@ -1,5 +1,6 @@
 import type { AIProvider, AIMessage } from "../ai/providers/AIProvider.js";
 import { toolDefinitions, executeTool } from "../tools/registry.js";
+import { tryLocalRoute } from "./localRouter.js";
 
 const SYSTEM_PROMPT = `Eres CadrIA, un asistente personal para Android.
 Respondes de forma breve, clara y natural, como en una conversación hablada.
@@ -20,10 +21,37 @@ const MAX_TOOL_ROUNDS = 5;
  * le devolvemos el resultado en el formato nativo del proveedor, hasta
  * que el modelo dé una respuesta final en texto.
  */
+
+export type AgentResult = {
+  reply: string;
+  action?: {
+    type: string;
+    target?: string;
+  };
+};
+
+
 export async function runAgent(
   provider: AIProvider,
   userMessage: string
-): Promise<string> {
+): Promise<AgentResult> {
+  // ─────────────────────────────────────────────
+  // 1. Intentar resolver localmente
+  // ─────────────────────────────────────────────
+
+  const localResult = await tryLocalRoute(userMessage);
+
+if (localResult.handled && localResult.reply) {
+  return {
+    reply: localResult.reply,
+    action: localResult.action,
+  };
+}
+
+  // ─────────────────────────────────────────────
+  // 2. Si no es un comando local, usar IA
+  // ─────────────────────────────────────────────
+
   const messages: AIMessage[] = [{ role: "user", content: userMessage }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -34,8 +62,9 @@ export async function runAgent(
     });
 
     if (response.stopReason !== "tool_use" || !response.toolCalls?.length) {
-      return response.text ?? "(sin respuesta)";
-    }
+return {
+  reply: response.text ?? "(sin respuesta)",
+};    }
 
     // Registramos el turno del asistente (lo que dijo + qué Tools pidió).
     messages.push({
@@ -67,5 +96,7 @@ export async function runAgent(
     }
   }
 
-  return "No pude completar la solicitud tras varios intentos con herramientas. Intenta reformular tu pregunta.";
-}
+return {
+  reply:
+    "No pude completar la solicitud tras varios intentos con herramientas. Intenta reformular tu pregunta.",
+};}

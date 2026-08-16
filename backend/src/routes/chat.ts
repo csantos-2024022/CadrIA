@@ -18,11 +18,37 @@ export async function chatRoutes(app: FastifyInstance, provider: AIProvider) {
     }
 
     try {
-      const replyText = await runAgent(provider, parsed.data.message);
-      return { reply: replyText };
+      const result = await runAgent(provider, parsed.data.message);
+
+      return {
+        reply: result.reply,
+        action: result.action,
+      };
     } catch (err) {
-      request.log.error(err);
-      return reply.status(500).send({ error: "Error interno del agente." });
-    }
+  request.log.error(err);
+
+  const error = err as {
+    status?: number;
+    message?: string;
+  };
+
+  // Gemini / proveedor de IA sin cuota temporalmente
+  if (
+    error.status === 429 ||
+    error.message?.includes("RESOURCE_EXHAUSTED") ||
+    error.message?.includes("quota")
+  ) {
+    return {
+      reply:
+        "Mi servicio de inteligencia artificial alcanzó temporalmente su límite. " +
+        "Aún puedo ayudarte con funciones locales como la hora, fecha, " +
+        "notificaciones, correo y calendario.",
+    };
+  }
+
+  return reply.status(500).send({
+    error: "Error interno del agente.",
+  });
+}
   });
 }

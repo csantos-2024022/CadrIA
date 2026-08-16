@@ -1,0 +1,225 @@
+package com.cadria.app.device
+
+import android.content.Context
+import android.content.Intent
+import android.os.BatteryManager
+import com.cadria.app.network.DeviceAction
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+
+
+data class DeviceActionResult(
+    val success: Boolean,
+    val reply: String? = null
+)
+
+object DeviceActionExecutor {
+
+    fun execute(
+        context: Context,
+        action: DeviceAction
+    ): DeviceActionResult {
+
+        return when (action.type) {
+
+            "TORCH_ON" -> setTorch(
+    context = context,
+    enabled = true
+)
+
+"TORCH_OFF" -> setTorch(
+    context = context,
+    enabled = false
+)
+
+
+            "VOLUME_UP" -> adjustVolume(
+    context,
+    AudioManager.ADJUST_RAISE
+)
+
+"VOLUME_DOWN" -> adjustVolume(
+    context,
+    AudioManager.ADJUST_LOWER
+)
+
+"VOLUME_MUTE" -> adjustVolume(
+    context,
+    AudioManager.ADJUST_MUTE
+)
+
+            "OPEN_APP" -> {
+                val success = openApp(context, action.target)
+
+                DeviceActionResult(
+                    success = success
+                )
+            }
+
+            "GET_BATTERY" -> {
+                getBatteryLevel(context)
+            }
+
+            else -> {
+                DeviceActionResult(
+                    success = false
+                )
+            }
+        }
+    }
+
+    private fun setTorch(
+    context: Context,
+    enabled: Boolean
+): DeviceActionResult {
+
+    return try {
+        val cameraManager =
+            context.getSystemService(Context.CAMERA_SERVICE)
+                as CameraManager
+
+        val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+
+            val characteristics =
+                cameraManager.getCameraCharacteristics(id)
+
+            val hasFlash =
+                characteristics.get(
+                    CameraCharacteristics.FLASH_INFO_AVAILABLE
+                ) == true
+
+            hasFlash
+        }
+
+        if (cameraId == null) {
+            return DeviceActionResult(
+                success = false,
+                reply = "No encontré una linterna disponible en el teléfono."
+            )
+        }
+
+        cameraManager.setTorchMode(
+            cameraId,
+            enabled
+        )
+
+        DeviceActionResult(
+            success = true,
+            reply =
+                if (enabled)
+                    "Encendí la linterna."
+                else
+                    "Apagué la linterna."
+        )
+
+    } catch (e: Exception) {
+
+        DeviceActionResult(
+            success = false,
+            reply = "No pude controlar la linterna."
+        )
+    }
+}
+
+    private fun adjustVolume(
+    context: Context,
+    direction: Int
+): DeviceActionResult {
+
+    val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE)
+            as AudioManager
+
+    audioManager.adjustStreamVolume(
+        AudioManager.STREAM_MUSIC,
+        direction,
+        AudioManager.FLAG_SHOW_UI
+    )
+
+    val reply = when (direction) {
+        AudioManager.ADJUST_RAISE ->
+            "Subí el volumen."
+
+        AudioManager.ADJUST_LOWER ->
+            "Bajé el volumen."
+
+        AudioManager.ADJUST_MUTE ->
+            "Silencié el volumen."
+
+        else ->
+            "Ajusté el volumen."
+    }
+
+    return DeviceActionResult(
+        success = true,
+        reply = reply
+    )
+}
+
+    private fun openApp(
+        context: Context,
+        target: String?
+    ): Boolean {
+
+        val packageName = when (target?.lowercase()) {
+            "youtube" -> "com.google.android.youtube"
+            "youtube_music" -> "com.google.android.apps.youtube.music"
+            "spotify" -> "com.spotify.music"
+            "whatsapp" -> "com.whatsapp"
+            else -> return false
+        }
+
+        val intent =
+            context.packageManager.getLaunchIntentForPackage(packageName)
+                ?: return false
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        context.startActivity(intent)
+
+        return true
+    }
+
+    private fun getBatteryLevel(
+    context: Context
+): DeviceActionResult {
+
+    val batteryStatus = context.registerReceiver(
+        null,
+        IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    )
+
+    if (batteryStatus == null) {
+        return DeviceActionResult(
+            success = false,
+            reply = "No pude consultar la batería."
+        )
+    }
+
+    val level = batteryStatus.getIntExtra(
+        BatteryManager.EXTRA_LEVEL,
+        -1
+    )
+
+    val scale = batteryStatus.getIntExtra(
+        BatteryManager.EXTRA_SCALE,
+        -1
+    )
+
+    if (level < 0 || scale <= 0) {
+        return DeviceActionResult(
+            success = false,
+            reply = "No pude obtener el nivel de batería."
+        )
+    }
+
+    val percentage = (level * 100) / scale
+
+    return DeviceActionResult(
+        success = true,
+        reply = "Tienes $percentage% de carga."
+    )
+}
+}

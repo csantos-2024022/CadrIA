@@ -10,30 +10,63 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.cadria.app.auth.GoogleAuthManager
 import com.cadria.app.network.BackendClient
+import com.cadria.app.state.CadrIAState
+import com.cadria.app.ui.assistant.CadrIAOrb
+import com.cadria.app.ui.glass.GlassButton
+import com.cadria.app.ui.glass.GlassCard
+import com.cadria.app.ui.theme.BackgroundGradient
 import com.cadria.app.ui.theme.CadrIATheme
+import com.cadria.app.ui.theme.GlassBorder
+import com.cadria.app.ui.theme.TextPrimary
+import com.cadria.app.ui.theme.TextSecondary
+import com.cadria.app.ui.theme.AccentCyan
 import com.cadria.app.wakeword.WakeWordForegroundService
 import com.rementia.openwakeword.lib.WakeWordEngine
 import com.rementia.openwakeword.lib.model.DetectionMode
 import com.rementia.openwakeword.lib.model.WakeWordModel
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
 import java.util.Locale
+import com.cadria.app.ui.assistant.AssistantHeader
+import com.cadria.app.ui.assistant.AssistantStatus
+import com.cadria.app.ui.controls.CadrIAControlSheet
+import androidx.compose.ui.graphics.Color
+import com.cadria.app.ui.chat.ChatInputBar
+import com.cadria.app.ui.glass.GlassPill
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.blur
+import com.cadria.app.ui.theme.AccentPurple
+import com.cadria.app.ui.theme.AccentBlue
+import com.cadria.app.ui.chat.ChatBubble
+import com.cadria.app.ui.chat.ThinkingIndicator
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.cadria.app.device.DeviceActionExecutor
 
 data class ChatMessage(val text: String, val isUser: Boolean)
 
@@ -43,17 +76,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CrashLogger.install(this)
         enableEdgeToEdge()
         currentIntentState.value = intent
         setContent {
             CadrIATheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    ChatScreen(
-                        modifier = Modifier.padding(innerPadding),
-                        incomingIntent = currentIntentState.value
-                    )
-                }
+                ChatScreen(incomingIntent = currentIntentState.value)
             }
         }
     }
@@ -71,15 +98,42 @@ private fun openNotificationAccessSettings(context: Context) {
 }
 
 @Composable
-fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
+fun ChatScreen(incomingIntent: Intent? = null) {
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
+    val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
+    var isSpeaking by remember { mutableStateOf(false) }
+    var isListeningDialog by remember { mutableStateOf(false) }
+    var wakeWordFlash by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
     var wakeWordActive by remember { mutableStateOf(false) }
     var backgroundActive by remember { mutableStateOf(false) }
+    var googleConnected by remember { mutableStateOf(false) }
+    var googleError by remember { mutableStateOf<String?>(null) }
+    var showControls by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val hazeState = remember { HazeState() }
+
+    LaunchedEffect(messages.size, isLoading) {
+    if (messages.isNotEmpty()) {
+        listState.animateScrollToItem(
+            index = if (isLoading) messages.size else messages.lastIndex
+        )
+    }
+}
+
+    // Estado visual derivado — una sola fuente de verdad para el orbe y
+    // futuras animaciones (v0.9.1). No reemplaza la lógica existente,
+    // solo la observa.
+    val cadriaState = when {
+        wakeWordFlash -> CadrIAState.WAKE_WORD_DETECTED
+        isListeningDialog -> CadrIAState.LISTENING
+        isLoading -> CadrIAState.THINKING
+        isSpeaking -> CadrIAState.SPEAKING
+        else -> CadrIAState.IDLE
+    }
 
     val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
@@ -87,6 +141,17 @@ fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
         tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts.language = Locale("es", "GT")
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        isSpeaking = true
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        isSpeaking = false
+                    }
+                    override fun onError(utteranceId: String?) {
+                        isSpeaking = false
+                    }
+                })
             }
         }
         ttsRef.value = tts
@@ -106,10 +171,32 @@ fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
 
         scope.launch {
             BackendClient.sendMessage(text)
-                .onSuccess { reply ->
-                    messages = messages + ChatMessage(reply, isUser = false)
+                                    .onSuccess { response ->
+
+                    val actionResult = response.action?.let { action ->
+                        DeviceActionExecutor.execute(
+                            context,
+                            action
+                        )
+                    }
+
+                    val finalReply =
+                        actionResult?.reply ?: response.reply
+
+                    messages = messages + ChatMessage(
+                        finalReply,
+                        isUser = false
+                    )
+
                     if (voiceEnabled) {
-                        ttsRef.value?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, null)
+                        val params = android.os.Bundle()
+
+                        ttsRef.value?.speak(
+                            finalReply,
+                            TextToSpeech.QUEUE_FLUSH,
+                            params,
+                            "cadria_reply"
+                        )
                     }
                 }
                 .onFailure { err ->
@@ -122,6 +209,7 @@ fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        isListeningDialog = false
         if (result.resultCode == Activity.RESULT_OK) {
             val spokenText = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -140,8 +228,10 @@ fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Dile algo a CadrIA...")
         }
         try {
+            isListeningDialog = true
             speechLauncher.launch(intent)
         } catch (e: Exception) {
+            isListeningDialog = false
         }
     }
 
@@ -154,87 +244,117 @@ fun ChatScreen(modifier: Modifier = Modifier, incomingIntent: Intent? = null) {
 
     val engineRef = remember { mutableStateOf<WakeWordEngine?>(null) }
 
-val micPermissionLauncher = rememberLauncherForActivityResult(
-    ActivityResultContracts.RequestPermission()
-) { granted ->
-    if (granted) {
-        wakeWordActive = true
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) wakeWordActive = true }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) backgroundActive = true }
+
+    val authorizationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            scope.launch {
+                try {
+                    val authResult = GoogleAuthManager.authorizationResultFromIntent(context, data)
+                    val code = authResult.serverAuthCode
+                    if (code != null) {
+                        BackendClient.exchangeGoogleAuthCode(code)
+                            .onSuccess { googleConnected = true; googleError = null }
+                            .onFailure { googleError = "Error del backend: ${it.message}" }
+                    } else {
+                        googleError = "Google no devolvió un authorization code."
+                    }
+                } catch (e: Exception) {
+                    googleError = "Error procesando autorización: ${e.message}"
+                }
+            }
+        } else {
+            googleError = "Autorización cancelada."
+        }
     }
-}
 
-val notificationPermissionLauncher = rememberLauncherForActivityResult(
-    ActivityResultContracts.RequestPermission()
-) { granted ->
-    if (granted) {
-        backgroundActive = true
-    }
-}
-
-fun releaseInAppEngine() {
-    engineRef.value?.let {
-        it.stop()
-        it.release()
-    }
-    engineRef.value = null
-}
-
-fun createInAppEngineIfNeeded() {
-    if (engineRef.value != null) return
-    try {
-        engineRef.value = WakeWordEngine(
-            context = context,
-            models = listOf(
-                WakeWordModel("Hey Jarvis", "hey_jarvis_v0.1.onnx", threshold = 0.5f)
-            ),
-            detectionMode = DetectionMode.SINGLE_BEST
-        )
-    } catch (e: Throwable) {
-        Log.e("CadrIA", "Error creando WakeWordEngine (app abierta)", e)
-    }
-}
-
-DisposableEffect(Unit) {
-    onDispose { releaseInAppEngine() }
-}
-
-LaunchedEffect(wakeWordActive, backgroundActive) {
-    if (wakeWordActive && !backgroundActive) {
-        createInAppEngineIfNeeded()
-        val engine = engineRef.value ?: return@LaunchedEffect
-        engine.start()
-        launch {
-            engine.detections.collect { detection ->
-                Log.d("CadrIA", "Wake word detectada: ${detection.model.name} (${detection.score})")
-                startListening()
+    fun connectGoogle() {
+        scope.launch {
+            try {
+                val authResult = GoogleAuthManager.authorize(context)
+                if (authResult.hasResolution()) {
+                    authResult.pendingIntent?.let {
+                        authorizationLauncher.launch(IntentSenderRequest.Builder(it.intentSender).build())
+                    } ?: run { googleError = "No se pudo iniciar la autorización." }
+                } else {
+                    val code = authResult.serverAuthCode
+                    if (code != null) {
+                        BackendClient.exchangeGoogleAuthCode(code)
+                            .onSuccess { googleConnected = true; googleError = null }
+                            .onFailure { googleError = "Error del backend: ${it.message}" }
+                    } else {
+                        googleError = "Google no devolvió un authorization code."
+                    }
+                }
+            } catch (e: Exception) {
+                googleError = "Error de autorización: ${e.message}"
             }
         }
-    } else {
-        releaseInAppEngine()
     }
-}
+
+    fun releaseInAppEngine() {
+        engineRef.value?.let { it.stop(); it.release() }
+        engineRef.value = null
+    }
+
+    fun createInAppEngineIfNeeded() {
+        if (engineRef.value != null) return
+        try {
+            engineRef.value = WakeWordEngine(
+                context = context,
+                models = listOf(WakeWordModel("Hey Jarvis", "hey_jarvis_v0.1.onnx", threshold = 0.5f)),
+                detectionMode = DetectionMode.SINGLE_BEST
+            )
+        } catch (e: Throwable) {
+            Log.e("CadrIA", "Error creando WakeWordEngine (app abierta)", e)
+        }
+    }
+
+    DisposableEffect(Unit) { onDispose { releaseInAppEngine() } }
+
+    LaunchedEffect(wakeWordActive, backgroundActive) {
+        if (wakeWordActive && !backgroundActive) {
+            createInAppEngineIfNeeded()
+            val engine = engineRef.value ?: return@LaunchedEffect
+            engine.start()
+            launch {
+                engine.detections.collect {
+                    wakeWordFlash = true
+                    kotlinx.coroutines.delay(700)
+                    wakeWordFlash = false
+                    startListening()
+                }
+            }
+        } else {
+            releaseInAppEngine()
+        }
+    }
 
     fun toggleWakeWord() {
         val hasPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasPermission) {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        } else {
-            wakeWordActive = !wakeWordActive
-        }
+        if (!hasPermission) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        else wakeWordActive = !wakeWordActive
     }
 
     fun toggleBackground() {
         val hasMicPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-
         if (!hasMicPermission) {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val hasNotifPermission = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS
@@ -244,96 +364,241 @@ LaunchedEffect(wakeWordActive, backgroundActive) {
                 return
             }
         }
-
         backgroundActive = !backgroundActive
         val serviceIntent = Intent(context, WakeWordForegroundService::class.java)
-        if (backgroundActive) {
-            ContextCompat.startForegroundService(context, serviceIntent)
-        } else {
-            context.stopService(serviceIntent)
-        }
+        if (backgroundActive) ContextCompat.startForegroundService(context, serviceIntent)
+        else context.stopService(serviceIntent)
     }
 
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Button(onClick = { openNotificationAccessSettings(context) }) {
-                Text("Notificaciones")
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🔊")
-                Switch(checked = voiceEnabled, onCheckedChange = { voiceEnabled = it })
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+    // ---------- UI ----------
+    // ---------- UI ----------
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (wakeWordActive) "🟢 App abierta" else "⚪ App abierta")
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = wakeWordActive,
-                onCheckedChange = { toggleWakeWord() },
-                enabled = !backgroundActive
+// ---------- UI ----------
+
+Box(
+    modifier = Modifier
+        .fillMaxSize()
+        .background(BackgroundGradient)
+        .haze(state = hazeState)
+) {
+
+    // Glow azul
+    Box(
+        modifier = Modifier
+            .size(260.dp)
+            .align(Alignment.TopCenter)
+            .offset(y = 110.dp)
+            .blur(80.dp)
+            .background(
+                color = AccentBlue.copy(alpha = 0.12f),
+                shape = CircleShape
+            )
+    )
+
+    // Glow violeta
+    Box(
+        modifier = Modifier
+            .size(220.dp)
+            .align(Alignment.TopCenter)
+            .offset(x = 70.dp, y = 150.dp)
+            .blur(90.dp)
+            .background(
+                color = AccentPurple.copy(alpha = 0.10f),
+                shape = CircleShape
+            )
+    )
+
+    // Contenido principal
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+    ) {
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        AssistantHeader(
+            onControlsClick = {
+                showControls = true
+            }
+        )
+
+        Spacer(modifier = Modifier.height(30.dp))
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            CadrIAOrb(
+                state = cadriaState,
+                size = 200.dp
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (backgroundActive) "🎙️ Segundo plano (mic siempre visible)" else "⚪ Segundo plano")
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = backgroundActive, onCheckedChange = { toggleBackground() })
-        }
-        Spacer(modifier = Modifier.height(8.dp))
 
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
+            AssistantStatus(
+                state = cadriaState
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            GlassPill(
+                icon = "✉",
+                text = "Correo",
+                hazeState = hazeState,
+                onClick = {
+                    input = "Consulta mi correo"
+                    send()
+                }
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            GlassPill(
+                icon = "◷",
+                text = "Calendario",
+                hazeState = hazeState,
+                onClick = {
+                    input = "Consulta mi calendario"
+                    send()
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(
+                    top = 4.dp,
+                    bottom = 12.dp
+                )
+            ) {
             items(messages) { msg ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
-                ) {
-                    Surface(
-                        color = if (msg.isUser)
-                            MaterialTheme.colorScheme.primaryContainer
+                    horizontalArrangement =
+                        if (msg.isUser)
+                            Arrangement.End
                         else
-                            MaterialTheme.colorScheme.secondaryContainer,
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Text(text = msg.text, modifier = Modifier.padding(12.dp))
-                    }
+                            Arrangement.Start
+                ) {
+                    ChatBubble(
+                        text = msg.text,
+                        isUser = msg.isUser,
+                        modifier = Modifier.fillMaxWidth(0.82f)
+                    )
                 }
             }
+
             if (isLoading) {
                 item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        ThinkingIndicator()
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Escribe algo para CadrIA...") },
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(onClick = { startListening() }) {
-                Text("🎤")
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Button(onClick = { send() }, enabled = !isLoading) {
-                Text("Enviar")
-            }
-        }
+        Spacer(modifier = Modifier.height(8.dp))
+
+        ChatInputBar(
+            input = input,
+            onInputChange = { input = it },
+            onMicClick = { startListening() },
+            onSendClick = { send() },
+            hazeState = hazeState,
+            state = cadriaState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
+
+    CadrIAControlSheet(
+        visible = showControls,
+        onDismiss = { showControls = false },
+
+        wakeWordActive = wakeWordActive,
+        onWakeWordToggle = { toggleWakeWord() },
+
+        backgroundActive = backgroundActive,
+        onBackgroundToggle = { toggleBackground() },
+
+        voiceEnabled = voiceEnabled,
+        onVoiceChange = { voiceEnabled = it },
+
+        googleConnected = googleConnected,
+        googleError = googleError,
+
+        onGoogleClick = { connectGoogle() },
+
+        onNotificationSettingsClick = {
+            openNotificationAccessSettings(context)
+        }
+    )
+}
+
+    // ─────────────────────────────
+    // Panel de controles
+    // ─────────────────────────────
+
+    CadrIAControlSheet(
+        visible = showControls,
+
+        onDismiss = {
+            showControls = false
+        },
+
+        wakeWordActive = wakeWordActive,
+
+        onWakeWordToggle = {
+            toggleWakeWord()
+        },
+
+        backgroundActive = backgroundActive,
+
+        onBackgroundToggle = {
+            toggleBackground()
+        },
+
+        voiceEnabled = voiceEnabled,
+
+        onVoiceChange = {
+            voiceEnabled = it
+        },
+
+        googleConnected = googleConnected,
+
+        googleError = googleError,
+
+        onGoogleClick = {
+            connectGoogle()
+        },
+
+        onNotificationSettingsClick = {
+            openNotificationAccessSettings(context)
+        }
+    )
 }
