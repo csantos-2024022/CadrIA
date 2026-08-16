@@ -32,6 +32,7 @@ class SpeechRecognitionController(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (SpeechRecognitionError) -> Unit,
+    private val onRawError: (Int) -> Unit = {},
 ) : SpeechRecognitionSession {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -126,6 +127,7 @@ class SpeechRecognitionController(
                         return
                     }
                     ignoreNextClientError = false
+                    onRawError(errorCode)
                     finishWithError(mapError(errorCode))
                 }
             })

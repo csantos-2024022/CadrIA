@@ -1,166 +1,427 @@
 package com.cadria.app.wakeword
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.cadria.app.CrashLogger
 import com.cadria.app.MainActivity
-import com.rementia.openwakeword.lib.WakeWordEngine
-import com.rementia.openwakeword.lib.model.DetectionMode
-import com.rementia.openwakeword.lib.model.WakeWordModel
+import com.cadria.app.assistant.AssistantActionStatus
+import com.cadria.app.assistant.AssistantTurnProcessor
+import com.cadria.app.voice.TextToSpeechController
+import com.cadria.app.voice.VoskBackgroundSpeechRecognitionController
+import com.cadria.app.voice.VoskRecognitionState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import com.cadria.app.CrashLogger
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Foreground Service que mantiene el motor de wake word escuchando incluso
- * con la app minimizada. Al detectar la palabra, trae MainActivity al frente
- * con un extra que le indica que empiece a escuchar automáticamente.
- */
 class WakeWordForegroundService : Service() {
-
-    private val serviceScope = CoroutineScope(Dispatchers.Default + Job())
-    private var engine: WakeWordEngine? = null
-
     companion object {
         const val CHANNEL_ID = "cadria_wakeword_channel"
+        const val ALERT_CHANNEL_ID = "cadria_wakeword_alert_channel"
         const val NOTIFICATION_ID = 1001
+        private const val MESSAGE_NOTIFICATION_ID = 1002
         const val EXTRA_AUTO_LISTEN = "auto_listen"
+        const val EXTRA_ACTIVITY_VISIBLE = "activity_visible"
+        const val ACTION_ENABLE = "com.cadria.app.wakeword.ENABLE"
+        private const val PREFERENCES = "cadria_background_wake_word"
+        private const val KEY_ENABLED = "enabled"
+        private const val LOG_TAG = "CadrIA_BACKGROUND_VOICE"
+        private const val TTS_TIMEOUT_MILLIS = 30_000L
     }
 
-override fun onCreate() {
-    super.onCreate()
-        Log.e("CadrIA_WAKE", "🚀🚀🚀 SERVICIO CREADO 🚀🚀🚀")
+    inner class LocalBinder : Binder() {
+        val service: WakeWordForegroundService get() = this@WakeWordForegroundService
+        val status: StateFlow<BackgroundWakeWordStatus> get() = this@WakeWordForegroundService.status
+        fun setActivityVisible(visible: Boolean) = this@WakeWordForegroundService.setActivityVisible(visible)
+    }
 
-    CrashLogger.install(this)
-    try {
+    private val binder = LocalBinder()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val transitionMutex = Mutex()
+    private val _status = MutableStateFlow(BackgroundWakeWordStatus())
+    private val status = _status.asStateFlow()
+    private val preferences by lazy { getSharedPreferences(PREFERENCES, MODE_PRIVATE) }
+    private var activityVisible = false
+    private var wakeWordController: InAppWakeWordController? = null
+    private var backgroundSpeechController: VoskBackgroundSpeechRecognitionController? = null
+    private var assistantTurnJob: Job? = null
+    private lateinit var textToSpeechController: TextToSpeechController
+    private val assistantTurnProcessor by lazy {
+        AssistantTurnProcessor.create(this) { action -> action.type != "OPEN_APP" }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        CrashLogger.install(this)
         createNotificationChannel()
+        textToSpeechController = TextToSpeechController(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val enabled = intent?.action == ACTION_ENABLE || preferences.getBoolean(KEY_ENABLED, false)
+        if (!enabled) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        activityVisible = intent?.getBooleanExtra(EXTRA_ACTIVITY_VISIBLE, activityVisible) ?: activityVisible
+        preferences.edit().putBoolean(KEY_ENABLED, true).apply()
+        startAsForeground()
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STARTING)
+        if (activityVisible) pauseForForeground() else resumeBackgroundListening()
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    fun setActivityVisible(visible: Boolean) {
+        activityVisible = visible
+        if (!_status.value.modeEnabled) return
+        if (isServiceTurnActive()) return
+        if (visible) pauseForForeground() else resumeBackgroundListening()
+    }
+
+    fun disableBackgroundMode() {
+        preferences.edit().putBoolean(KEY_ENABLED, false).apply()
+        launchTransition {
+            cancelAssistantTurn()
+            releaseBackgroundSpeechController()
+            releaseWakeWord()
+            _status.value = BackgroundWakeWordStatus()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun pauseForForeground() {
+        launchTransition {
+            if (isServiceTurnActive()) return@launchTransition
+            releaseWakeWord()
+            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.PAUSED_FOR_FOREGROUND)
+            updateNotification("CadrIA está activa", "Wake word pausado mientras CadrIA está visible")
+        }
+    }
+
+    private fun resumeBackgroundListening() {
+        if (activityVisible || !_status.value.modeEnabled) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            disableBackgroundMode()
+            return
+        }
+        launchTransition { startWakeWordLocked() }
+    }
+
+    private suspend fun handleDetection() {
+        if (_status.value.state != BackgroundWakeWordState.LISTENING) return
+        Log.i(LOG_TAG, "Hey Jarvis detectado en segundo plano")
+        updateNotification("Hey Jarvis detectado", "Liberando micrófono…")
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.RELEASING)
+        releaseWakeWord()
+        Log.i(LOG_TAG, "Wake word y AudioRecord liberados")
+        if (!_status.value.modeEnabled) return
+        startVoskRecognitionLocked()
+    }
+
+    private suspend fun startWakeWordLocked() {
+        if (activityVisible || !_status.value.modeEnabled ||
+            backgroundSpeechController != null || assistantTurnJob != null
+        ) return
+        if (wakeWordController?.isRunning == true) return
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STARTING)
+        val controller = InAppWakeWordController(this@WakeWordForegroundService) {
+            launchTransition { handleDetection() }
+        }
+        wakeWordController = controller
+        try {
+            controller.start()
+            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.LISTENING)
+            Log.i(LOG_TAG, "Wake word restaurado y escuchando")
+            updateNotification("CadrIA está escuchando", "Di \"Hey Jarvis\" para activarla")
+        } catch (error: Throwable) {
+            Log.e(LOG_TAG, "No se pudo iniciar el wake word", error)
+            releaseWakeWord()
+            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.PAUSED_FOR_FOREGROUND)
+        }
+    }
+
+    private suspend fun startVoskRecognitionLocked() {
+        if (!_status.value.modeEnabled) return
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_STARTING)
+        updateNotification("CadrIA", "Preparando reconocimiento local…")
+
+        lateinit var controller: VoskBackgroundSpeechRecognitionController
+        controller = VoskBackgroundSpeechRecognitionController(
+            context = this,
+            onStateChanged = { state ->
+                if (backgroundSpeechController === controller && _status.value.modeEnabled) {
+                    when (state) {
+                        VoskRecognitionState.PREPARING -> {
+                            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_STARTING)
+                            updateNotification("CadrIA", "Preparando reconocimiento local…")
+                        }
+                        VoskRecognitionState.LISTENING -> {
+                            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_LISTENING)
+                            updateNotification("CadrIA está escuchando", "Habla ahora")
+                            Log.i(LOG_TAG, "Vosk y AudioRecord iniciados")
+                        }
+                        VoskRecognitionState.PROCESSING -> {
+                            updateNotification("CadrIA", "Procesando…")
+                        }
+                    }
+                }
+            },
+            onPartialResult = { /* El parcial no se muestra ni se registra en segundo plano. */ },
+            onFinalResult = { text ->
+                launchTransition resultTransition@{
+                    if (backgroundSpeechController !== controller) return@resultTransition
+                    _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_RESULT)
+                    releaseBackgroundSpeechController()
+                    if (text.isBlank()) {
+                        restoreWakeWordLocked()
+                    } else {
+                        beginAssistantTurnLocked(text)
+                    }
+                }
+            },
+            onError = { message ->
+                launchTransition errorTransition@{
+                    if (backgroundSpeechController !== controller) return@errorTransition
+                    _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_ERROR)
+                    Log.w(LOG_TAG, "Vosk error: $message")
+                    showMessageNotification("No pude escuchar la orden", shortError(message))
+                    releaseBackgroundSpeechController()
+                    restoreWakeWordLocked()
+                }
+            },
+        )
+        backgroundSpeechController = controller
+        Log.i(LOG_TAG, "Iniciando Vosk desde foreground service")
+        controller.start()
+    }
+
+    private fun beginAssistantTurnLocked(text: String) {
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.TURN_PROCESSING)
+        updateNotification("CadrIA", "Procesando…")
+
+        lateinit var turnJob: Job
+        turnJob = serviceScope.launch(start = CoroutineStart.LAZY) {
+            val turnResult = assistantTurnProcessor.process(text)
+            if (!isActive || assistantTurnJob !== turnJob) return@launch
+
+            val reply = turnResult.fold(
+                onSuccess = { turn ->
+                    if (turn.actionStatus == AssistantActionStatus.BLOCKED) {
+                        showMessageNotification(
+                            "Acción disponible en CadrIA",
+                            "Toca para abrir CadrIA y vuelve a pedir la acción.",
+                        )
+                    }
+                    turn.reply
+                },
+                onFailure = { error ->
+                    Log.w(LOG_TAG, "Backend no disponible", error)
+                    showMessageNotification(
+                        "No pude conectar con CadrIA",
+                        "Comprueba que el backend esté disponible.",
+                    )
+                    "No pude conectar con CadrIA"
+                },
+            )
+
+            if (reply.isNotBlank() && isActive && assistantTurnJob === turnJob) {
+                _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.TTS_SPEAKING)
+                updateNotification("CadrIA", "Respondiendo…")
+                val speechResult = withTimeoutOrNull(TTS_TIMEOUT_MILLIS) {
+                    textToSpeechController.speak(reply)
+                }
+                if (speechResult == null) {
+                    textToSpeechController.stop()
+                    Log.w(LOG_TAG, "TTS excedió el tiempo máximo")
+                } else {
+                    speechResult.onFailure { Log.w(LOG_TAG, "No se pudo reproducir TTS", it) }
+                }
+            }
+        }
+        assistantTurnJob = turnJob
+        turnJob.invokeOnCompletion {
+            launchTransition completion@{
+                if (assistantTurnJob !== turnJob) return@completion
+                assistantTurnJob = null
+                restoreWakeWordLocked()
+            }
+        }
+        turnJob.start()
+    }
+
+    private suspend fun restoreWakeWordLocked() {
+        if (!_status.value.modeEnabled) {
+            _status.value = BackgroundWakeWordStatus()
+            return
+        }
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.RESTORING_WAKE)
+        Log.i(LOG_TAG, "Restaurando wake word")
+        if (activityVisible) {
+            _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.PAUSED_FOR_FOREGROUND)
+            updateNotification("CadrIA está activa", "Wake word pausado mientras CadrIA está visible")
+        } else {
+            startWakeWordLocked()
+        }
+    }
+
+    private fun cancelAssistantTurn() {
+        val job = assistantTurnJob ?: return
+        assistantTurnJob = null
+        job.cancel()
+        textToSpeechController.stop()
+    }
+
+    private suspend fun releaseBackgroundSpeechController() {
+        val controller = backgroundSpeechController ?: return
+        backgroundSpeechController = null
+        controller.destroy()
+    }
+
+    private fun isServiceTurnActive(): Boolean = when (_status.value.state) {
+        BackgroundWakeWordState.STT_STARTING,
+        BackgroundWakeWordState.STT_LISTENING,
+        BackgroundWakeWordState.STT_RESULT,
+        BackgroundWakeWordState.STT_ERROR,
+        BackgroundWakeWordState.TURN_PROCESSING,
+        BackgroundWakeWordState.TTS_SPEAKING,
+        BackgroundWakeWordState.RESTORING_WAKE,
+        -> true
+        else -> false
+    }
+
+    private suspend fun releaseWakeWord() {
+        val controller = wakeWordController ?: return
+        controller.destroy()
+        wakeWordController = null
+    }
+
+    private fun launchTransition(block: suspend () -> Unit) {
+        serviceScope.launch {
+            transitionMutex.withLock { block() }
+        }
+    }
+
+    private fun startAsForeground() {
+        val notification = buildNotification("CadrIA está iniciando", "Preparando escucha en segundo plano")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
-                buildNotification(),
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
         } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
+            startForeground(NOTIFICATION_ID, notification)
         }
-    } catch (e: Throwable) {
-        Log.e("CadrIA", "Error en startForeground", e)
-        stopSelf()
-        return
-    }
-    startEngine()
-}
-
-override fun onStartCommand(
-    intent: Intent?,
-    flags: Int,
-    startId: Int
-): Int {
-    Log.e("CadrIA_WAKE", "🔥🔥 onStartCommand EJECUTADO 🔥🔥")
-    return START_STICKY
-}
-
-private fun startEngine() {
-    Log.e("CadrIA_WAKE", "🔥 startEngine() EJECUTADO")
-
-    try {
-        Log.e("CadrIA_WAKE", "🔥 Creando WakeWordEngine...")
-
-        val newEngine = WakeWordEngine(
-            context = this,
-            models = listOf(
-                WakeWordModel(
-                    "Hey Jarvis",
-                    "hey_jarvis_v0.1.onnx",
-                    threshold = 0.5f
-                )
-            ),
-            detectionMode = DetectionMode.SINGLE_BEST
-        )
-
-        Log.e("CadrIA_WAKE", "🔥 WakeWordEngine CREADO")
-
-        engine = newEngine
-
-        Log.e("CadrIA_WAKE", "🔥 Llamando newEngine.start()")
-
-        newEngine.start()
-
-        Log.e("CadrIA_WAKE", "🔥 newEngine.start() TERMINÓ")
-
-        serviceScope.launch {
-            Log.e("CadrIA_WAKE", "🔥 COROUTINE DE DETECTIONS INICIADA")
-
-            newEngine.detections.collect { detection ->
-                Log.e(
-                    "CadrIA_WAKE",
-                    "🔥🔥🔥 WAKE WORD DETECTADA: ${detection.model.name} score=${detection.score}"
-                )
-
-                bringAppToForegroundAndListen()
-            }
-        }
-
-        Log.e("CadrIA_WAKE", "🔥 collect() configurado")
-
-    } catch (e: Throwable) {
-        Log.e("CadrIA_WAKE", "💀 ERROR EN WAKEWORD SERVICE", e)
-    }
-}
-
-    private fun bringAppToForegroundAndListen() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            putExtra(EXTRA_AUTO_LISTEN, true)
-        }
-        startActivity(intent)
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "CadrIA - Wake word",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Mantiene CadrIA escuchando la palabra de activación"
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "CadrIA - Wake word",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply { description = "Mantiene CadrIA escuchando la palabra de activación" }
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "CadrIA - Activación detectada",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply { description = "Avisa cuando Hey Jarvis fue detectado" }
+        getSystemService(NotificationManager::class.java).apply {
+            createNotificationChannel(channel)
+            createNotificationChannel(alertChannel)
         }
     }
 
-    private fun buildNotification(): android.app.Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, openAppIntent,
-            PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun updateNotification(title: String, text: String, autoListen: Boolean = false) {
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification(title, text, autoListen))
+    }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("CadrIA está escuchando")
-            .setContentText("Di \"Hey Jarvis\" para activarla")
+    private fun showMessageNotification(title: String, text: String) {
+        getSystemService(NotificationManager::class.java).notify(
+            MESSAGE_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentIntent(openAppPendingIntent(requestCode = 2))
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build(),
+        )
+    }
+
+    private fun shortError(message: String): String = message
+        .lineSequence()
+        .firstOrNull()
+        ?.take(80)
+        ?.takeIf { it.isNotBlank() }
+        ?: "No se pudo reconocer la voz"
+
+    private fun buildNotification(title: String, text: String, autoListen: Boolean = false): android.app.Notification {
+        val channelId = if (autoListen) ALERT_CHANNEL_ID else CHANNEL_ID
+        return NotificationCompat.Builder(this, channelId)
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(openAppPendingIntent(if (autoListen) 1 else 0, autoListen))
             .setOngoing(true)
+            .setOnlyAlertOnce(!autoListen)
+            .setPriority(if (autoListen) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
             .build()
     }
 
+    private fun openAppPendingIntent(requestCode: Int, autoListen: Boolean = false): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (autoListen) putExtra(EXTRA_AUTO_LISTEN, true)
+        }
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     override fun onDestroy() {
-        engine?.stop()
-        engine?.release()
+        cancelAssistantTurn()
+        textToSpeechController.destroy()
+        runBlocking(Dispatchers.Default) {
+            releaseBackgroundSpeechController()
+            wakeWordController?.destroy()
+            wakeWordController = null
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }

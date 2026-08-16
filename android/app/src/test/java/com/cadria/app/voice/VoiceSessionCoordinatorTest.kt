@@ -94,6 +94,21 @@ class VoiceSessionCoordinatorTest {
         assertEquals(3, wakeWord.stops)
     }
 
+    @Test
+    fun backgroundMicrophoneOwnershipStopsInAppWakeWord() = runBlocking {
+        val wakeWord = FakeWakeWord(mutableListOf())
+        val speech = FakeSpeech(mutableListOf())
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+
+        coordinator.updateConditions(true, true, false, false).join()
+        assertTrue(wakeWord.isRunning)
+
+        coordinator.updateConditions(true, true, false, true).join()
+
+        assertFalse(wakeWord.isRunning)
+        assertEquals(1, wakeWord.stops)
+    }
+
     private class FakeWakeWord(
         private val events: MutableList<String>,
     ) : WakeWordSession {

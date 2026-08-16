@@ -8,8 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cadria.app.auth.GoogleAuthManager
 import com.cadria.app.network.BackendClient
+import com.cadria.app.assistant.AssistantTurnProcessor
 import com.cadria.app.state.CadrIAState
 import com.cadria.app.ui.assistant.CadrIAOrb
 import com.cadria.app.ui.glass.GlassButton
@@ -46,11 +45,11 @@ import com.cadria.app.ui.theme.TextSecondary
 import com.cadria.app.ui.theme.AccentCyan
 import com.cadria.app.wakeword.WakeWordForegroundService
 import com.cadria.app.wakeword.InAppWakeWordController
+import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
-import java.util.Locale
 import com.cadria.app.ui.assistant.AssistantHeader
 import com.cadria.app.ui.assistant.AssistantStatus
 import com.cadria.app.ui.controls.CadrIAControlSheet
@@ -65,10 +64,10 @@ import com.cadria.app.ui.theme.AccentBlue
 import com.cadria.app.ui.chat.ChatBubble
 import com.cadria.app.ui.chat.ThinkingIndicator
 import androidx.compose.foundation.lazy.rememberLazyListState
-import com.cadria.app.device.DeviceActionExecutor
 import com.cadria.app.voice.SpeechRecognitionController
 import com.cadria.app.voice.SpeechRecognitionError
 import com.cadria.app.voice.SpeechRecognitionState
+import com.cadria.app.voice.TextToSpeechController
 import com.cadria.app.voice.VoiceActivationSource
 import com.cadria.app.voice.VoiceSessionCoordinator
 import com.cadria.app.voice.VoiceSessionState
@@ -117,7 +116,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var wakeWordFlash by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
     var wakeWordActive by remember { mutableStateOf(false) }
-    var backgroundActive by remember { mutableStateOf(false) }
     var activityVisible by remember { mutableStateOf(true) }
     var googleConnected by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
@@ -145,29 +143,13 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         else -> CadrIAState.IDLE
     }
 
-    val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
+    val assistantTurnProcessor = remember(context) { AssistantTurnProcessor.create(context) }
+    val ttsController = remember(context) {
+        TextToSpeechController(context) { speaking -> isSpeaking = speaking }
+    }
     DisposableEffect(Unit) {
-        lateinit var tts: TextToSpeech
-        tts = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts.language = Locale("es", "GT")
-                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        isSpeaking = true
-                    }
-                    override fun onDone(utteranceId: String?) {
-                        isSpeaking = false
-                    }
-                    override fun onError(utteranceId: String?) {
-                        isSpeaking = false
-                    }
-                })
-            }
-        }
-        ttsRef.value = tts
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            ttsController.destroy()
         }
     }
 
@@ -180,33 +162,15 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         isLoading = true
 
         scope.launch {
-            BackendClient.sendMessage(text)
-                                    .onSuccess { response ->
-
-                    val actionResult = response.action?.let { action ->
-                        DeviceActionExecutor.execute(
-                            context,
-                            action
-                        )
-                    }
-
-                    val finalReply =
-                        actionResult?.reply ?: response.reply
-
+            assistantTurnProcessor.process(text)
+                .onSuccess { turn ->
                     messages = messages + ChatMessage(
-                        finalReply,
+                        turn.reply,
                         isUser = false
                     )
 
                     if (voiceEnabled) {
-                        val params = android.os.Bundle()
-
-                        ttsRef.value?.speak(
-                            finalReply,
-                            TextToSpeech.QUEUE_FLUSH,
-                            params,
-                            "cadria_reply"
-                        )
+                        ttsController.speak(turn.reply)
                     }
                 }
                 .onFailure { err ->
@@ -261,6 +225,11 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     val voiceScope = remember {
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
+    val backgroundServiceClient = remember(context) {
+        BackgroundWakeWordServiceClient(context, voiceScope)
+    }
+    val backgroundServiceStatus by backgroundServiceClient.status.collectAsState()
+    val backgroundActive = backgroundServiceStatus.modeEnabled
     val wakeWordController = remember(context) {
         InAppWakeWordController(context) {
             voiceScope.launch {
@@ -294,25 +263,33 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                         activityVisible = false,
                         ttsSpeaking = isSpeaking,
                         backgroundOwnsMicrophone = backgroundActive,
-                    )
+                    ).invokeOnCompletion {
+                        backgroundServiceClient.setActivityVisible(false)
+                    }
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        backgroundServiceClient.bind(activityVisible = true)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            backgroundServiceClient.unbind()
             voiceCoordinator.destroy().invokeOnCompletion { voiceScope.cancel() }
             speechController.destroy()
         }
     }
 
-    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundActive) {
+    LaunchedEffect(activityVisible) {
+        if (activityVisible) backgroundServiceClient.setActivityVisible(true)
+    }
+
+    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundServiceStatus) {
         voiceCoordinator.updateConditions(
             wakeWordEnabled = wakeWordActive,
             activityVisible = activityVisible,
             ttsSpeaking = isSpeaking,
-            backgroundOwnsMicrophone = backgroundActive,
+            backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
         )
     }
 
@@ -352,7 +329,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) backgroundActive = true }
+    ) { granted -> if (granted) backgroundServiceClient.enable() }
 
     val authorizationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -428,24 +405,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 return
             }
         }
-        val enableBackground = !backgroundActive
-        val serviceIntent = Intent(context, WakeWordForegroundService::class.java)
-        if (enableBackground) {
-            backgroundActive = true
-            voiceCoordinator.updateConditions(
-                wakeWordEnabled = wakeWordActive,
-                activityVisible = activityVisible,
-                ttsSpeaking = isSpeaking,
-                backgroundOwnsMicrophone = true,
-            ).invokeOnCompletion { error ->
-                if (error == null && backgroundActive) {
-                    ContextCompat.startForegroundService(context, serviceIntent)
-                }
-            }
-        } else {
-            context.stopService(serviceIntent)
-            backgroundActive = false
-        }
+        if (backgroundActive) backgroundServiceClient.disable()
+        else backgroundServiceClient.enable()
     }
 
     // ---------- UI ----------
