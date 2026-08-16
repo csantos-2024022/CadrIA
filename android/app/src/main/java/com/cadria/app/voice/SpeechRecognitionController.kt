@@ -32,7 +32,7 @@ class SpeechRecognitionController(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (SpeechRecognitionError) -> Unit,
-) {
+) : SpeechRecognitionSession {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -41,7 +41,7 @@ class SpeechRecognitionController(
     private var ignoreNextClientError = false
     private var destroyed = false
 
-    fun startListening() = runOnMainThread {
+    override fun startListening() = runOnMainThread {
         if (destroyed || state != SpeechRecognitionState.IDLE) return@runOnMainThread
 
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
@@ -73,7 +73,7 @@ class SpeechRecognitionController(
         }
     }
 
-    fun cancel() = runOnMainThread {
+    override fun cancel() = runOnMainThread {
         if (destroyed || state == SpeechRecognitionState.IDLE) return@runOnMainThread
         ignoreNextClientError = true
         recognizer?.cancel()
@@ -113,7 +113,11 @@ class SpeechRecognitionController(
                 override fun onResults(results: Bundle?) {
                     val finalText = firstResult(results).orEmpty().trim()
                     updateState(SpeechRecognitionState.IDLE)
-                    if (finalText.isNotEmpty()) onFinalResult(finalText)
+                    if (finalText.isNotEmpty()) {
+                        onFinalResult(finalText)
+                    } else {
+                        onError(SpeechRecognitionError.NO_MATCH)
+                    }
                 }
 
                 override fun onError(errorCode: Int) {

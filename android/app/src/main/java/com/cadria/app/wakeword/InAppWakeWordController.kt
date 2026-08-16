@@ -1,0 +1,101 @@
+package com.cadria.app.wakeword
+
+import android.content.Context
+import com.cadria.app.voice.WakeWordSession
+import com.rementia.openwakeword.lib.WakeWordEngine
+import com.rementia.openwakeword.lib.model.DetectionMode
+import com.rementia.openwakeword.lib.model.WakeWordModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class InAppWakeWordController(
+    context: Context,
+    private val onDetected: () -> Unit,
+) : WakeWordSession {
+    private val appContext = context.applicationContext
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val engineMutex = Mutex()
+
+    @Volatile
+    private var engine: WakeWordEngine? = null
+    private var engineJob: Job? = null
+    private var detectionJob: Job? = null
+
+    override val isRunning: Boolean
+        get() = engine != null
+
+    override suspend fun start() = withContext(Dispatchers.Default) {
+        engineMutex.withLock {
+            if (engine != null) return@withLock
+
+            val ownedEngineJob = SupervisorJob()
+            val ownedEngineScope = CoroutineScope(ownedEngineJob + Dispatchers.Default)
+            val newEngine = WakeWordEngine(
+                context = appContext,
+                models = listOf(
+                    WakeWordModel(
+                        "Hey Jarvis",
+                        "hey_jarvis_v0.1.onnx",
+                        threshold = 0.5f,
+                    )
+                ),
+                detectionMode = DetectionMode.SINGLE_BEST,
+                scope = ownedEngineScope,
+            )
+
+            engineJob = ownedEngineJob
+            engine = newEngine
+            detectionJob = lifecycleScope.launch {
+                newEngine.detections.collect { onDetected() }
+            }
+
+            try {
+                newEngine.start()
+            } catch (error: Throwable) {
+                detectionJob?.cancelAndJoin()
+                detectionJob = null
+                ownedEngineJob.cancelAndJoin()
+                newEngine.release()
+                engineJob = null
+                engine = null
+                throw error
+            }
+        }
+    }
+
+    override suspend fun stopAndRelease() = withContext(Dispatchers.Default) {
+        engineMutex.withLock {
+            val currentEngine = engine ?: return@withLock
+            val currentEngineJob = engineJob
+
+            // Stop accepting detections before releasing the recording coroutine.
+            detectionJob?.cancelAndJoin()
+            detectionJob = null
+
+            currentEngine.stop()
+
+            // WakeWordEngine.stop() only cancels its internal Job. Joining the
+            // injected parent scope confirms AudioRecorder's finally block ran,
+            // including AudioRecord.stop() and AudioRecord.release().
+            currentEngineJob?.cancelAndJoin()
+
+            currentEngine.release()
+            engineJob = null
+            engine = null
+        }
+    }
+
+    override suspend fun destroy() {
+        stopAndRelease()
+        lifecycleScope.cancel()
+    }
+}

@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -46,9 +45,7 @@ import com.cadria.app.ui.theme.TextPrimary
 import com.cadria.app.ui.theme.TextSecondary
 import com.cadria.app.ui.theme.AccentCyan
 import com.cadria.app.wakeword.WakeWordForegroundService
-import com.rementia.openwakeword.lib.WakeWordEngine
-import com.rementia.openwakeword.lib.model.DetectionMode
-import com.rementia.openwakeword.lib.model.WakeWordModel
+import com.cadria.app.wakeword.InAppWakeWordController
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
@@ -72,6 +69,13 @@ import com.cadria.app.device.DeviceActionExecutor
 import com.cadria.app.voice.SpeechRecognitionController
 import com.cadria.app.voice.SpeechRecognitionError
 import com.cadria.app.voice.SpeechRecognitionState
+import com.cadria.app.voice.VoiceActivationSource
+import com.cadria.app.voice.VoiceSessionCoordinator
+import com.cadria.app.voice.VoiceSessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 data class ChatMessage(val text: String, val isUser: Boolean)
 
@@ -114,6 +118,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var voiceEnabled by remember { mutableStateOf(true) }
     var wakeWordActive by remember { mutableStateOf(false) }
     var backgroundActive by remember { mutableStateOf(false) }
+    var activityVisible by remember { mutableStateOf(true) }
     var googleConnected by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
     var showControls by remember { mutableStateOf(false) }
@@ -214,9 +219,12 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     val partialResultHandler = rememberUpdatedState<(String) -> Unit> { partial ->
         input = partial
     }
+    val coordinatorRef = remember { mutableStateOf<VoiceSessionCoordinator?>(null) }
+
     val finalResultHandler = rememberUpdatedState<(String) -> Unit> { finalText ->
         input = finalText
         send(finalText)
+        coordinatorRef.value?.onSpeechTerminated()
     }
     val errorHandler = rememberUpdatedState<(SpeechRecognitionError) -> Unit> { error ->
         val message = when (error) {
@@ -234,6 +242,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             SpeechRecognitionError.UNKNOWN -> "No pude iniciar el reconocimiento de voz."
         }
         messages = messages + ChatMessage(message, isUser = false)
+        coordinatorRef.value?.onSpeechTerminated()
     }
 
     val speechController = remember(context) {
@@ -241,6 +250,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             context = context,
             onStateChanged = { state ->
                 isSpeechListening = state != SpeechRecognitionState.IDLE
+                coordinatorRef.value?.onSpeechStateChanged(state)
             },
             onPartialResult = { partialResultHandler.value(it) },
             onFinalResult = { finalResultHandler.value(it) },
@@ -248,23 +258,69 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         )
     }
 
+    val voiceScope = remember {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    }
+    val wakeWordController = remember(context) {
+        InAppWakeWordController(context) {
+            voiceScope.launch {
+                coordinatorRef.value?.requestSpeech(VoiceActivationSource.WAKE_WORD)
+            }
+        }
+    }
+    val voiceCoordinator = remember(speechController, wakeWordController) {
+        VoiceSessionCoordinator(
+            scope = voiceScope,
+            wakeWord = wakeWordController,
+            speechRecognition = speechController,
+            onStateChanged = { state ->
+                wakeWordFlash = state == VoiceSessionState.RELEASING_WAKE_WORD
+            },
+        )
+    }
+    SideEffect {
+        coordinatorRef.value = voiceCoordinator
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, speechController) {
+    DisposableEffect(lifecycleOwner, speechController, voiceCoordinator) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) speechController.cancel()
+            when (event) {
+                Lifecycle.Event.ON_START -> activityVisible = true
+                Lifecycle.Event.ON_STOP -> {
+                    activityVisible = false
+                    voiceCoordinator.updateConditions(
+                        wakeWordEnabled = wakeWordActive,
+                        activityVisible = false,
+                        ttsSpeaking = isSpeaking,
+                        backgroundOwnsMicrophone = backgroundActive,
+                    )
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            voiceCoordinator.destroy().invokeOnCompletion { voiceScope.cancel() }
             speechController.destroy()
         }
+    }
+
+    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundActive) {
+        voiceCoordinator.updateConditions(
+            wakeWordEnabled = wakeWordActive,
+            activityVisible = activityVisible,
+            ttsSpeaking = isSpeaking,
+            backgroundOwnsMicrophone = backgroundActive,
+        )
     }
 
     val manualMicPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            speechController.startListening()
+            voiceCoordinator.requestSpeech(VoiceActivationSource.MANUAL)
         } else {
             errorHandler.value(SpeechRecognitionError.INSUFFICIENT_PERMISSIONS)
         }
@@ -277,26 +333,18 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasPermission) {
-            speechController.startListening()
+            voiceCoordinator.requestSpeech(VoiceActivationSource.MANUAL)
         } else {
             manualMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    // El wake word sigue llamando a este punto durante la fase 1. La coordinación
-    // explícita de ambos consumidores del micrófono se implementará en otra fase.
-    fun startListening() {
-        speechController.startListening()
-    }
-
     LaunchedEffect(incomingIntent) {
         if (incomingIntent?.getBooleanExtra(WakeWordForegroundService.EXTRA_AUTO_LISTEN, false) == true) {
             incomingIntent.removeExtra(WakeWordForegroundService.EXTRA_AUTO_LISTEN)
-            startListening()
+            voiceCoordinator.requestSpeech(VoiceActivationSource.MANUAL)
         }
     }
-
-    val engineRef = remember { mutableStateOf<WakeWordEngine?>(null) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -355,44 +403,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
 
-    fun releaseInAppEngine() {
-        engineRef.value?.let { it.stop(); it.release() }
-        engineRef.value = null
-    }
-
-    fun createInAppEngineIfNeeded() {
-        if (engineRef.value != null) return
-        try {
-            engineRef.value = WakeWordEngine(
-                context = context,
-                models = listOf(WakeWordModel("Hey Jarvis", "hey_jarvis_v0.1.onnx", threshold = 0.5f)),
-                detectionMode = DetectionMode.SINGLE_BEST
-            )
-        } catch (e: Throwable) {
-            Log.e("CadrIA", "Error creando WakeWordEngine (app abierta)", e)
-        }
-    }
-
-    DisposableEffect(Unit) { onDispose { releaseInAppEngine() } }
-
-    LaunchedEffect(wakeWordActive, backgroundActive) {
-        if (wakeWordActive && !backgroundActive) {
-            createInAppEngineIfNeeded()
-            val engine = engineRef.value ?: return@LaunchedEffect
-            engine.start()
-            launch {
-                engine.detections.collect {
-                    wakeWordFlash = true
-                    kotlinx.coroutines.delay(700)
-                    wakeWordFlash = false
-                    startListening()
-                }
-            }
-        } else {
-            releaseInAppEngine()
-        }
-    }
-
     fun toggleWakeWord() {
         val hasPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
@@ -418,10 +428,24 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 return
             }
         }
-        backgroundActive = !backgroundActive
+        val enableBackground = !backgroundActive
         val serviceIntent = Intent(context, WakeWordForegroundService::class.java)
-        if (backgroundActive) ContextCompat.startForegroundService(context, serviceIntent)
-        else context.stopService(serviceIntent)
+        if (enableBackground) {
+            backgroundActive = true
+            voiceCoordinator.updateConditions(
+                wakeWordEnabled = wakeWordActive,
+                activityVisible = activityVisible,
+                ttsSpeaking = isSpeaking,
+                backgroundOwnsMicrophone = true,
+            ).invokeOnCompletion { error ->
+                if (error == null && backgroundActive) {
+                    ContextCompat.startForegroundService(context, serviceIntent)
+                }
+            }
+        } else {
+            context.stopService(serviceIntent)
+            backgroundActive = false
+        }
     }
 
     // ---------- UI ----------
