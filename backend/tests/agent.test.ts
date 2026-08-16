@@ -9,9 +9,9 @@ describe("runAgent", () => {
       { text: "Hola, ¿en qué te ayudo?", stopReason: "end_turn" },
     ]);
 
-    const reply = await runAgent(provider, "hola");
+    const result = await runAgent(provider, "hola");
 
-    expect(reply).toBe("Hola, ¿en qué te ayudo?");
+    expect(result.reply).toBe("Hola, ¿en qué te ayudo?");
     expect(provider.calls).toHaveLength(1);
   });
 
@@ -24,9 +24,9 @@ describe("runAgent", () => {
       { text: "Son las 3 de la tarde.", stopReason: "end_turn" },
     ]);
 
-    const reply = await runAgent(provider, "¿qué hora es?");
+    const result = await runAgent(provider, "consulta la hora usando una herramienta");
 
-    expect(reply).toBe("Son las 3 de la tarde.");
+    expect(result.reply).toBe("Son las 3 de la tarde.");
     expect(provider.calls).toHaveLength(2);
     const lastMessage = provider.calls[1].messages.at(-1) as ToolResultMessage;
     expect(lastMessage.role).toBe("tool_result");
@@ -44,9 +44,9 @@ describe("runAgent", () => {
       { text: "No pude completar esa acción.", stopReason: "end_turn" },
     ]);
 
-    const reply = await runAgent(provider, "haz algo raro");
+    const result = await runAgent(provider, "haz algo raro");
 
-    expect(reply).toBe("No pude completar esa acción.");
+    expect(result.reply).toBe("No pude completar esa acción.");
     const lastMessage = provider.calls[1].messages.at(-1) as ToolResultMessage;
     expect(lastMessage.isError).toBe(true);
     expect(JSON.parse(lastMessage.content).error).toContain("toolInexistente");
@@ -65,9 +65,9 @@ describe("runAgent", () => {
       { text: "Listo, ya lo revisé dos veces.", stopReason: "end_turn" },
     ]);
 
-    const reply = await runAgent(provider, "revisa la hora dos veces");
+    const result = await runAgent(provider, "revisa la hora dos veces");
 
-    expect(reply).toBe("Listo, ya lo revisé dos veces.");
+    expect(result.reply).toBe("Listo, ya lo revisé dos veces.");
     expect(provider.calls).toHaveLength(3);
   });
 
@@ -78,9 +78,9 @@ describe("runAgent", () => {
     }));
     const provider = new MockProvider(infiniteToolCalls);
 
-    const reply = await runAgent(provider, "entra en loop");
+    const result = await runAgent(provider, "entra en loop");
 
-    expect(reply).toContain("No pude completar la solicitud");
+    expect(result.reply).toContain("No pude completar la solicitud");
     expect(provider.calls.length).toBeLessThanOrEqual(5);
   });
 
@@ -92,9 +92,9 @@ describe("runAgent", () => {
     },
   ]);
 
-  const reply = await runAgent(provider, "haz algo");
+  const result = await runAgent(provider, "haz algo");
 
-  expect(reply).toBe("No pude decidir qué herramienta usar.");
+  expect(result.reply).toBe("No pude decidir qué herramienta usar.");
   expect(provider.calls).toHaveLength(1);
 });
 
@@ -105,9 +105,9 @@ it("devuelve una respuesta controlada si el modelo termina sin texto", async () 
     },
   ]);
 
-  const reply = await runAgent(provider, "hola");
+  const result = await runAgent(provider, "hola");
 
-  expect(reply).toBe("(sin respuesta)");
+  expect(result.reply).toBe("(sin respuesta)");
   expect(provider.calls).toHaveLength(1);
 });
 
@@ -119,7 +119,7 @@ it("envía las definiciones de Tools disponibles al Provider", async () => {
     },
   ]);
 
-  await runAgent(provider, "¿qué hora es?");
+  await runAgent(provider, "consulta la hora usando una herramienta");
 
   expect(provider.calls).toHaveLength(1);
   expect(provider.calls[0].tools).toBeDefined();
