@@ -11,8 +11,11 @@
 
     <!-- AQUÍ, fuera de application -->
     <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <package android:name="com.google.android.youtube" />
-            <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.spotify.music" />
         <package android:name="com.whatsapp" />
     </queries>

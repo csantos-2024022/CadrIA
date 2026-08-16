@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -31,6 +30,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cadria.app.auth.GoogleAuthManager
 import com.cadria.app.network.BackendClient
 import com.cadria.app.state.CadrIAState
@@ -67,6 +69,9 @@ import com.cadria.app.ui.chat.ChatBubble
 import com.cadria.app.ui.chat.ThinkingIndicator
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.cadria.app.device.DeviceActionExecutor
+import com.cadria.app.voice.SpeechRecognitionController
+import com.cadria.app.voice.SpeechRecognitionError
+import com.cadria.app.voice.SpeechRecognitionState
 
 data class ChatMessage(val text: String, val isUser: Boolean)
 
@@ -104,7 +109,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var input by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
-    var isListeningDialog by remember { mutableStateOf(false) }
+    var isSpeechListening by remember { mutableStateOf(false) }
     var wakeWordFlash by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
     var wakeWordActive by remember { mutableStateOf(false) }
@@ -129,7 +134,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     // solo la observa.
     val cadriaState = when {
         wakeWordFlash -> CadrIAState.WAKE_WORD_DETECTED
-        isListeningDialog -> CadrIAState.LISTENING
+        isSpeechListening -> CadrIAState.LISTENING
         isLoading -> CadrIAState.THINKING
         isSpeaking -> CadrIAState.SPEAKING
         else -> CadrIAState.IDLE
@@ -161,8 +166,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
 
-    fun send() {
-        val text = input.trim()
+    fun send(message: String = input) {
+        val text = message.trim()
         if (text.isEmpty() || isLoading) return
 
         messages = messages + ChatMessage(text, isUser = true)
@@ -206,33 +211,82 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
 
-    val speechLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        isListeningDialog = false
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spokenText = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!spokenText.isNullOrBlank()) {
-                input = spokenText
-                send()
-            }
+    val partialResultHandler = rememberUpdatedState<(String) -> Unit> { partial ->
+        input = partial
+    }
+    val finalResultHandler = rememberUpdatedState<(String) -> Unit> { finalText ->
+        input = finalText
+        send(finalText)
+    }
+    val errorHandler = rememberUpdatedState<(SpeechRecognitionError) -> Unit> { error ->
+        val message = when (error) {
+            SpeechRecognitionError.NO_MATCH -> "No pude entender lo que dijiste."
+            SpeechRecognitionError.SPEECH_TIMEOUT -> "No escuché ninguna voz."
+            SpeechRecognitionError.RECOGNIZER_BUSY ->
+                "El reconocimiento de voz está ocupado. Intenta de nuevo."
+            SpeechRecognitionError.AUDIO -> "No pude acceder correctamente al micrófono."
+            SpeechRecognitionError.NETWORK ->
+                "El reconocimiento de voz necesita conexión en este dispositivo."
+            SpeechRecognitionError.INSUFFICIENT_PERMISSIONS ->
+                "CadrIA necesita permiso para usar el micrófono."
+            SpeechRecognitionError.NOT_AVAILABLE ->
+                "El reconocimiento de voz no está disponible en este dispositivo."
+            SpeechRecognitionError.UNKNOWN -> "No pude iniciar el reconocimiento de voz."
+        }
+        messages = messages + ChatMessage(message, isUser = false)
+    }
+
+    val speechController = remember(context) {
+        SpeechRecognitionController(
+            context = context,
+            onStateChanged = { state ->
+                isSpeechListening = state != SpeechRecognitionState.IDLE
+            },
+            onPartialResult = { partialResultHandler.value(it) },
+            onFinalResult = { finalResultHandler.value(it) },
+            onError = { errorHandler.value(it) },
+        )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, speechController) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) speechController.cancel()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            speechController.destroy()
         }
     }
 
+    val manualMicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            speechController.startListening()
+        } else {
+            errorHandler.value(SpeechRecognitionError.INSUFFICIENT_PERMISSIONS)
+        }
+    }
+
+    fun startManualListening() {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasPermission) {
+            speechController.startListening()
+        } else {
+            manualMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // El wake word sigue llamando a este punto durante la fase 1. La coordinación
+    // explícita de ambos consumidores del micrófono se implementará en otra fase.
     fun startListening() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-GT")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Dile algo a CadrIA...")
-        }
-        try {
-            isListeningDialog = true
-            speechLauncher.launch(intent)
-        } catch (e: Exception) {
-            isListeningDialog = false
-        }
+        speechController.startListening()
     }
 
     LaunchedEffect(incomingIntent) {
@@ -524,7 +578,7 @@ Box(
         ChatInputBar(
             input = input,
             onInputChange = { input = it },
-            onMicClick = { startListening() },
+            onMicClick = { startManualListening() },
             onSendClick = { send() },
             hazeState = hazeState,
             state = cadriaState,
