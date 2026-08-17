@@ -1,4 +1,5 @@
 import { executeTool } from "../tools/registry.js";
+import { routeMediaControl } from "./mediaRouter.js";
 
 export type LocalRouteResult = {
   handled: boolean;
@@ -26,6 +27,9 @@ export async function tryLocalRoute(
 
   const callRoute = routeCall(userMessage);
   if (callRoute) return callRoute;
+
+  const mediaRoute = routeMediaControl(userMessage);
+  if (mediaRoute) return mediaRoute;
 
   // ─────────────────────────────────────────────
   // HORA
@@ -333,6 +337,7 @@ const volumeUpPatterns = [
   "aumenta el volumen",
   "sube volumen",
   "mas volumen",
+  "sube la musica",
 ];
 
 if (matchesAny(message, volumeUpPatterns)) {
@@ -350,6 +355,7 @@ const volumeDownPatterns = [
   "disminuye el volumen",
   "baja volumen",
   "menos volumen",
+  "baja la musica",
 ];
 
 if (matchesAny(message, volumeDownPatterns)) {

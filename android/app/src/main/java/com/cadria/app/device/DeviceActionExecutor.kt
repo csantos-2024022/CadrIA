@@ -10,6 +10,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import com.cadria.app.calls.CallController
 import com.cadria.app.calls.CallExecutionMode
+import com.cadria.app.media.MediaCommand
+import com.cadria.app.media.MediaControllerManager
 
 
 data class DeviceActionResult(
@@ -35,6 +37,18 @@ object DeviceActionExecutor {
                 if (mode == DeviceActionExecutionMode.DIRECT) CallExecutionMode.DIRECT
                 else CallExecutionMode.BACKGROUND_NOTIFICATION,
             )
+
+            "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_PLAY_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS" -> {
+                val command = when (action.type) {
+                    "MEDIA_PLAY" -> MediaCommand.PLAY
+                    "MEDIA_PAUSE" -> MediaCommand.PAUSE
+                    "MEDIA_PLAY_PAUSE" -> MediaCommand.PLAY_PAUSE
+                    "MEDIA_NEXT" -> MediaCommand.NEXT
+                    else -> MediaCommand.PREVIOUS
+                }
+                val result = MediaControllerManager(context).execute(command)
+                DeviceActionResult(result.success, result.message)
+            }
 
             "TORCH_ON" -> setTorch(
     context = context,
