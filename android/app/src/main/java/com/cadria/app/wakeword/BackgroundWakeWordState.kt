@@ -30,5 +30,6 @@ data class BackgroundWakeWordStatus(
             state == BackgroundWakeWordState.STT_ERROR ||
             state == BackgroundWakeWordState.TURN_PROCESSING ||
             state == BackgroundWakeWordState.TTS_SPEAKING ||
-            state == BackgroundWakeWordState.RESTORING_WAKE
+            state == BackgroundWakeWordState.RESTORING_WAKE ||
+            state == BackgroundWakeWordState.AWAITING_USER
 }

@@ -109,6 +109,40 @@ class VoiceSessionCoordinatorTest {
         assertEquals(1, wakeWord.stops)
     }
 
+    @Test
+    fun followUpKeepsWakeWordStoppedAndStartsSecondSpeechOnlyWhenRequested() = runBlocking {
+        val events = mutableListOf<String>()
+        val wakeWord = FakeWakeWord(events)
+        val speech = FakeSpeech(events)
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+
+        coordinator.updateConditions(true, true, false, false).join()
+        coordinator.requestSpeech(VoiceActivationSource.WAKE_WORD).join()
+        coordinator.holdForFollowUp().join()
+
+        assertFalse(wakeWord.isRunning)
+        assertEquals(1, speech.starts)
+
+        coordinator.requestFollowUpSpeech().join()
+
+        assertFalse(wakeWord.isRunning)
+        assertEquals(2, speech.starts)
+    }
+
+    @Test
+    fun finishingOrCancelingFollowUpRestoresWakeWord() = runBlocking {
+        val wakeWord = FakeWakeWord(mutableListOf())
+        val speech = FakeSpeech(mutableListOf())
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+
+        coordinator.updateConditions(true, true, false, false).join()
+        coordinator.requestSpeech(VoiceActivationSource.MANUAL).join()
+        coordinator.holdForFollowUp().join()
+        coordinator.finishFollowUp().join()
+
+        assertTrue(wakeWord.isRunning)
+    }
+
     private class FakeWakeWord(
         private val events: MutableList<String>,
     ) : WakeWordSession {

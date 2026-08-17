@@ -4,6 +4,7 @@ data class ContactPhone(
     val number: String,
     val label: String,
     val type: Int,
+    val normalizedNumber: String? = null,
 )
 
 data class ContactCandidate(
@@ -19,4 +20,8 @@ sealed interface ContactResolution {
     data class MultipleNumbers(val contact: ContactCandidate, val phones: List<ContactPhone>) : ContactResolution
     data object NotFound : ContactResolution
     data object PermissionRequired : ContactResolution
+}
+
+fun interface ContactResolver {
+    fun resolve(query: String, preferredLabel: String?): ContactResolution
 }

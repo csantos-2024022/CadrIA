@@ -21,7 +21,9 @@ class BackgroundWakeWordStateTest {
             BackgroundWakeWordStatus(true, BackgroundWakeWordState.PAUSED_FOR_FOREGROUND)
                 .ownsMicrophone
         )
-        assertFalse(
+        // Reserva lógica del siguiente turno: impide que la Activity abra
+        // otro recognizer mientras el servicio espera confirmación.
+        assertTrue(
             BackgroundWakeWordStatus(true, BackgroundWakeWordState.AWAITING_USER)
                 .ownsMicrophone
         )

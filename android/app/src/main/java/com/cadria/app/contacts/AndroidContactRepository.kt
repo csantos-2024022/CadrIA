@@ -6,8 +6,8 @@ import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 
-class AndroidContactRepository(private val context: Context) {
-    fun resolve(query: String, preferredLabel: String?): ContactResolution {
+class AndroidContactRepository(private val context: Context) : ContactResolver {
+    override fun resolve(query: String, preferredLabel: String?): ContactResolution {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
             PackageManager.PERMISSION_GRANTED
         ) return ContactResolution.PermissionRequired
@@ -30,6 +30,7 @@ class AndroidContactRepository(private val context: Context) {
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.TYPE,
             ContactsContract.CommonDataKinds.Phone.LABEL,
+            ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
         )
         context.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -43,12 +44,14 @@ class AndroidContactRepository(private val context: Context) {
             val numberIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
             val typeIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.TYPE)
             val labelIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.LABEL)
+            val normalizedIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idIndex)
                 val name = cursor.getString(nameIndex).orEmpty()
                 val number = cursor.getString(numberIndex).orEmpty()
                 val type = cursor.getInt(typeIndex)
                 val customLabel = cursor.getString(labelIndex)
+                val normalizedNumber = cursor.getString(normalizedIndex)
                 val label = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
                     context.resources,
                     type,
@@ -56,7 +59,7 @@ class AndroidContactRepository(private val context: Context) {
                 ).toString()
                 contacts.getOrPut(id) { MutableContact(id, name) }.apply {
                     if (this.name.isBlank()) this.name = name
-                    phones += ContactPhone(number, label, type)
+                    phones += ContactPhone(number, label, type, normalizedNumber)
                 }
             }
         }

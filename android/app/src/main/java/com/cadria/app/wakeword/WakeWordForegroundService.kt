@@ -18,6 +18,12 @@ import com.cadria.app.MainActivity
 import com.cadria.app.assistant.AssistantActionStatus
 import com.cadria.app.assistant.AssistantTurnProcessor
 import com.cadria.app.device.DeviceActionExecutionMode
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
+import com.cadria.app.messaging.whatsapp.NewWhatsAppMessageController
+import com.cadria.app.messaging.whatsapp.PendingWhatsAppNotification
+import com.cadria.app.messaging.whatsapp.WhatsAppConversationLauncher
+import com.cadria.app.contacts.AndroidContactRepository
 import com.cadria.app.voice.TextToSpeechController
 import com.cadria.app.voice.VoskBackgroundSpeechRecognitionController
 import com.cadria.app.voice.VoskRecognitionState
@@ -76,6 +82,11 @@ class WakeWordForegroundService : Service() {
             executionMode = DeviceActionExecutionMode.BACKGROUND_NOTIFICATION,
         )
     }
+    private val whatsAppLauncher by lazy { WhatsAppConversationLauncher(this) }
+    private val newWhatsAppMessages by lazy {
+        NewWhatsAppMessageController(AndroidContactRepository(this), whatsAppLauncher::availability)
+    }
+    private val pendingWhatsAppNotification by lazy { PendingWhatsAppNotification(this, whatsAppLauncher) }
 
     override fun onCreate() {
         super.onCreate()
@@ -110,6 +121,7 @@ class WakeWordForegroundService : Service() {
     fun disableBackgroundMode() {
         preferences.edit().putBoolean(KEY_ENABLED, false).apply()
         launchTransition {
+            WhatsAppVoiceServices.session.cancel()
             cancelAssistantTurn()
             releaseBackgroundSpeechController()
             releaseWakeWord()
@@ -205,9 +217,10 @@ class WakeWordForegroundService : Service() {
                     _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_RESULT)
                     releaseBackgroundSpeechController()
                     if (text.isBlank()) {
+                        WhatsAppVoiceServices.session.cancel()
                         restoreWakeWordLocked()
                     } else {
-                        beginAssistantTurnLocked(text)
+                        handleRecognizedTextLocked(text)
                     }
                 }
             },
@@ -216,6 +229,7 @@ class WakeWordForegroundService : Service() {
                     if (backgroundSpeechController !== controller) return@errorTransition
                     _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.STT_ERROR)
                     Log.w(LOG_TAG, "Vosk error: $message")
+                    WhatsAppVoiceServices.session.cancel()
                     showMessageNotification("No pude escuchar la orden", shortError(message))
                     releaseBackgroundSpeechController()
                     restoreWakeWordLocked()
@@ -225,6 +239,61 @@ class WakeWordForegroundService : Service() {
         backgroundSpeechController = controller
         Log.i(LOG_TAG, "Iniciando Vosk desde foreground service")
         controller.start()
+    }
+
+    private fun handleRecognizedTextLocked(text: String) {
+        when (val outcome = WhatsAppVoiceServices.session.handle(text, newWhatsAppMessages)) {
+            WhatsAppVoiceOutcome.NotHandled -> beginAssistantTurnLocked(text)
+            is WhatsAppVoiceOutcome.Prompt -> beginLocalVoiceResponseLocked(outcome.speech, listenAgain = true)
+            is WhatsAppVoiceOutcome.RetryConfirmation -> beginLocalVoiceResponseLocked(outcome.speech, listenAgain = true)
+            is WhatsAppVoiceOutcome.Completed -> beginLocalVoiceResponseLocked(outcome.speech, listenAgain = false)
+            is WhatsAppVoiceOutcome.NewMessageConfirmed -> {
+                val shown = pendingWhatsAppNotification.show(outcome.prepared, outcome.nonce)
+                beginLocalVoiceResponseLocked(
+                    if (shown) "Listo. Toca la notificación para abrir y enviar el WhatsApp."
+                    else "No pude preparar la notificación de WhatsApp.",
+                    listenAgain = false,
+                )
+            }
+        }
+    }
+
+    private fun beginLocalVoiceResponseLocked(speech: String, listenAgain: Boolean) {
+        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.TTS_SPEAKING)
+        updateNotification(
+            "CadrIA",
+            if (listenAgain) "Esperando confirmación…" else "Respondiendo…",
+        )
+        lateinit var turnJob: Job
+        turnJob = serviceScope.launch(start = CoroutineStart.LAZY) {
+            var promptWasSpoken = false
+            try {
+                val speechResult = withTimeoutOrNull(TTS_TIMEOUT_MILLIS) {
+                    textToSpeechController.speak(speech)
+                }
+                if (speechResult == null) textToSpeechController.stop()
+                else speechResult
+                    .onSuccess { promptWasSpoken = true }
+                    .onFailure { Log.w(LOG_TAG, "No se pudo reproducir TTS local", it) }
+            } finally {
+                launchTransition completion@{
+                    if (assistantTurnJob !== turnJob) return@completion
+                    assistantTurnJob = null
+                    if (listenAgain && promptWasSpoken &&
+                        WhatsAppVoiceServices.session.pendingMessage != null && _status.value.modeEnabled
+                    ) {
+                        _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.AWAITING_USER)
+                        updateNotification("CadrIA", "Escuchando confirmación…")
+                        startVoskRecognitionLocked()
+                    } else {
+                        if (listenAgain && !promptWasSpoken) WhatsAppVoiceServices.session.cancel()
+                        restoreWakeWordLocked()
+                    }
+                }
+            }
+        }
+        assistantTurnJob = turnJob
+        turnJob.start()
     }
 
     private fun beginAssistantTurnLocked(text: String) {
@@ -301,6 +370,7 @@ class WakeWordForegroundService : Service() {
         assistantTurnJob = null
         job.cancel()
         textToSpeechController.stop()
+        WhatsAppVoiceServices.session.cancel()
     }
 
     private suspend fun releaseBackgroundSpeechController() {
@@ -317,6 +387,7 @@ class WakeWordForegroundService : Service() {
         BackgroundWakeWordState.TURN_PROCESSING,
         BackgroundWakeWordState.TTS_SPEAKING,
         BackgroundWakeWordState.RESTORING_WAKE,
+        BackgroundWakeWordState.AWAITING_USER,
         -> true
         else -> false
     }

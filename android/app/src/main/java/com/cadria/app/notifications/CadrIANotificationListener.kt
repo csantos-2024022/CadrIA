@@ -4,6 +4,9 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.cadria.app.network.BackendClient
+import com.cadria.app.messaging.MessagingStore
+import com.cadria.app.messaging.whatsapp.WhatsAppNotificationParser
+import com.cadria.app.messaging.whatsapp.WhatsAppReplyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,6 +35,16 @@ class CadrIANotificationListener : NotificationListenerService() {
         // Ignora notificaciones de la propia CadrIA para evitar eco/ruido.
         if (sbn.packageName == packageName) return
 
+        // WhatsApp se procesa exclusivamente en memoria dentro del dispositivo.
+        // Su título, mensajes y remitentes nunca se sincronizan con el backend.
+        if (WhatsAppNotificationParser.isWhatsApp(sbn.packageName)) {
+            WhatsAppNotificationParser.parse(sbn)?.let { parsed ->
+                MessagingStore.conversations.upsert(parsed)
+                WhatsAppReplyStore.actions.update(this, sbn.notification, parsed)
+            }
+            return
+        }
+
         val extras = sbn.notification.extras
         val title = extras.getCharSequence("android.title")?.toString()
         val text = extras.getCharSequence("android.text")?.toString()
@@ -59,5 +72,21 @@ class CadrIANotificationListener : NotificationListenerService() {
             BackendClient.syncNotifications(listOf(payload))
                 .onFailure { Log.w("CadrIA", "No se pudo sincronizar notificación: ${it.message}") }
         }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (WhatsAppNotificationParser.isWhatsApp(sbn.packageName)) {
+            MessagingStore.conversations.onNotificationRemoved(sbn.key)
+            WhatsAppReplyStore.actions.remove(sbn.key)
+        }
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        val activeWhatsApp = activeNotifications.orEmpty()
+            .filter { WhatsAppNotificationParser.isWhatsApp(it.packageName) }
+            .mapNotNull { sbn -> WhatsAppNotificationParser.parse(sbn)?.let { sbn to it } }
+        MessagingStore.conversations.replaceActive(activeWhatsApp.map { it.second })
+        WhatsAppReplyStore.actions.replaceActive(activeWhatsApp.map { (sbn, parsed) -> Triple(this, sbn.notification, parsed) })
     }
 }

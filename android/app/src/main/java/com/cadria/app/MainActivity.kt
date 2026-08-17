@@ -46,6 +46,12 @@ import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
 import kotlinx.coroutines.launch
 import com.cadria.app.ui.controls.CadrIAControlSheet
 import com.cadria.app.ui.home.CadrIAHomeScreen
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
+import com.cadria.app.messaging.whatsapp.NewWhatsAppMessageController
+import com.cadria.app.messaging.whatsapp.WhatsAppConversationLauncher
+import com.cadria.app.messaging.whatsapp.WhatsAppLaunchResult
+import com.cadria.app.contacts.AndroidContactRepository
 import com.cadria.app.voice.SpeechRecognitionController
 import com.cadria.app.voice.SpeechRecognitionError
 import com.cadria.app.voice.SpeechRecognitionState
@@ -118,6 +124,10 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     }
 
     val assistantTurnProcessor = remember(context) { AssistantTurnProcessor.create(context) }
+    val whatsAppLauncher = remember(context) { WhatsAppConversationLauncher(context) }
+    val newWhatsAppMessages = remember(context) {
+        NewWhatsAppMessageController(AndroidContactRepository(context), whatsAppLauncher::availability)
+    }
     val ttsController = remember(context) {
         TextToSpeechController(context) { speaking -> isSpeaking = speaking }
     }
@@ -127,11 +137,11 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
 
-    fun send(message: String = input) {
+    fun send(message: String = input, showUserMessage: Boolean = true) {
         val text = message.trim()
         if (text.isEmpty() || isLoading) return
 
-        messages = messages + ChatMessage(text, isUser = true)
+        if (showUserMessage) messages = messages + ChatMessage(text, isUser = true)
         input = ""
         isLoading = true
 
@@ -163,11 +173,61 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         input = partial
     }
     val coordinatorRef = remember { mutableStateOf<VoiceSessionCoordinator?>(null) }
+    var activityWhatsAppTurn by remember { mutableStateOf(false) }
 
     val finalResultHandler = rememberUpdatedState<(String) -> Unit> { finalText ->
         input = finalText
-        send(finalText)
-        coordinatorRef.value?.onSpeechTerminated()
+        messages = messages + ChatMessage(finalText, isUser = true)
+        when (val outcome = WhatsAppVoiceServices.session.handle(finalText, newWhatsAppMessages)) {
+            WhatsAppVoiceOutcome.NotHandled -> {
+                coordinatorRef.value?.onSpeechTerminated()
+                send(finalText, showUserMessage = false)
+            }
+            is WhatsAppVoiceOutcome.Prompt,
+            is WhatsAppVoiceOutcome.RetryConfirmation,
+            is WhatsAppVoiceOutcome.Completed,
+            -> {
+                val speech = when (outcome) {
+                    is WhatsAppVoiceOutcome.Prompt -> outcome.speech
+                    is WhatsAppVoiceOutcome.RetryConfirmation -> outcome.speech
+                    is WhatsAppVoiceOutcome.Completed -> outcome.speech
+                    is WhatsAppVoiceOutcome.NewMessageConfirmed -> error("unreachable")
+                    WhatsAppVoiceOutcome.NotHandled -> error("unreachable")
+                }
+                val needsFollowUp = outcome is WhatsAppVoiceOutcome.Prompt ||
+                    outcome is WhatsAppVoiceOutcome.RetryConfirmation
+                activityWhatsAppTurn = needsFollowUp
+                scope.launch {
+                    coordinatorRef.value?.holdForFollowUp()?.join()
+                    messages = messages + ChatMessage(speech, isUser = false)
+                    val spoken = ttsController.speak(speech).isSuccess
+                    if (needsFollowUp && spoken && activityVisible && WhatsAppVoiceServices.session.pendingMessage != null) {
+                        coordinatorRef.value?.requestFollowUpSpeech()?.join()
+                    } else {
+                        if (needsFollowUp && !spoken) WhatsAppVoiceServices.session.cancel()
+                        activityWhatsAppTurn = false
+                        coordinatorRef.value?.finishFollowUp()?.join()
+                    }
+                }
+            }
+            is WhatsAppVoiceOutcome.NewMessageConfirmed -> {
+                activityWhatsAppTurn = true
+                scope.launch {
+                    coordinatorRef.value?.holdForFollowUp()?.join()
+                    messages = messages + ChatMessage(outcome.speech, isUser = false)
+                    ttsController.speak(outcome.speech)
+                    val launchResult = whatsAppLauncher.launch(outcome.prepared)
+                    val error = when (launchResult) {
+                        WhatsAppLaunchResult.OPENED -> null
+                        WhatsAppLaunchResult.NOT_AVAILABLE -> "WhatsApp ya no está disponible."
+                        WhatsAppLaunchResult.FAILED -> "No pude abrir WhatsApp."
+                    }
+                    error?.let { messages = messages + ChatMessage(it, isUser = false) }
+                    activityWhatsAppTurn = false
+                    coordinatorRef.value?.finishFollowUp()?.join()
+                }
+            }
+        }
     }
     val errorHandler = rememberUpdatedState<(SpeechRecognitionError) -> Unit> { error ->
         val message = when (error) {
@@ -185,7 +245,13 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             SpeechRecognitionError.UNKNOWN -> "No pude iniciar el reconocimiento de voz."
         }
         messages = messages + ChatMessage(message, isUser = false)
-        coordinatorRef.value?.onSpeechTerminated()
+        if (activityWhatsAppTurn) {
+            activityWhatsAppTurn = false
+            WhatsAppVoiceServices.session.cancel()
+            coordinatorRef.value?.finishFollowUp()
+        } else {
+            coordinatorRef.value?.onSpeechTerminated()
+        }
     }
 
     val speechController = remember(context) {
@@ -237,6 +303,12 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 Lifecycle.Event.ON_START -> activityVisible = true
                 Lifecycle.Event.ON_STOP -> {
                     activityVisible = false
+                    if (activityWhatsAppTurn) {
+                        activityWhatsAppTurn = false
+                        ttsController.stop()
+                        WhatsAppVoiceServices.session.cancel()
+                        voiceCoordinator.finishFollowUp()
+                    }
                     voiceCoordinator.updateConditions(
                         wakeWordEnabled = wakeWordActive,
                         activityVisible = false,

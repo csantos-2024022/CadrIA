@@ -31,6 +31,7 @@ class VoiceSessionCoordinator(
     private var activityVisible = true
     private var ttsSpeaking = false
     private var backgroundOwnsMicrophone = false
+    private var followUpTurnHeld = false
 
     fun updateConditions(
         wakeWordEnabled: Boolean,
@@ -92,6 +93,36 @@ class VoiceSessionCoordinator(
         }
     }
 
+    fun holdForFollowUp(): Job = scope.launch {
+        transitionMutex.withLock {
+            followUpTurnHeld = true
+            setState(VoiceSessionState.IDLE)
+            if (wakeWord.isRunning) wakeWord.stopAndRelease()
+        }
+    }
+
+    fun requestFollowUpSpeech(): Job = scope.launch {
+        transitionMutex.withLock {
+            // Se invoca únicamente después de que TextToSpeechController.speak() termina.
+            // El callback visual de ttsSpeaking puede llegar una recomposición después.
+            if (!followUpTurnHeld || !activityVisible || backgroundOwnsMicrophone) return@withLock
+            followUpTurnHeld = false
+            if (wakeWord.isRunning) wakeWord.stopAndRelease()
+            setState(VoiceSessionState.STARTING_STT)
+            speechRecognition.startListening()
+        }
+    }
+
+    fun finishFollowUp(): Job = scope.launch {
+        transitionMutex.withLock {
+            followUpTurnHeld = false
+            if (state != VoiceSessionState.DESTROYED) {
+                setState(VoiceSessionState.IDLE)
+                reconcileWakeWord()
+            }
+        }
+    }
+
     fun cancelActiveSession(): Job = scope.launch {
         transitionMutex.withLock {
             if (isSpeechActive()) speechRecognition.cancel()
@@ -115,6 +146,7 @@ class VoiceSessionCoordinator(
         val shouldRun = wakeWordEnabled &&
             activityVisible &&
             !ttsSpeaking &&
+            !followUpTurnHeld &&
             !backgroundOwnsMicrophone &&
             !isSpeechActive()
 
