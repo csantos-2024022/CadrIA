@@ -27,6 +27,9 @@ export type AgentResult = {
   action?: {
     type: string;
     target?: string;
+    query?: string;
+    number?: string;
+    phoneLabel?: string;
   };
 };
 

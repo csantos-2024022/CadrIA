@@ -6,6 +6,9 @@ export type LocalRouteResult = {
   action?: {
     type: string;
     target?: string;
+    query?: string;
+    number?: string;
+    phoneLabel?: string;
   };
 };
 
@@ -20,6 +23,9 @@ export async function tryLocalRoute(
   userMessage: string
 ): Promise<LocalRouteResult> {
   const message = normalize(userMessage);
+
+  const callRoute = routeCall(userMessage);
+  if (callRoute) return callRoute;
 
   // ─────────────────────────────────────────────
   // HORA
@@ -461,4 +467,58 @@ function formatGuatemalaTime(iso: string): string {
     minute: "2-digit",
     hour12: true,
   }).format(date);
+}
+
+function routeCall(userMessage: string): LocalRouteResult | null {
+  const command = userMessage.trim().match(
+    /^(?:(?:por favor|puedes)\s+)?(?:llama(?:r)?|marca(?:r)?)(?:\s+(?:a|al))?\s+(.+?)\s*[.!?]*$/iu
+  );
+  if (!command) return null;
+
+  let requested = command[1].trim();
+  if (isPhoneNumber(requested)) {
+    return {
+      handled: true,
+      reply: "Preparando la llamada.",
+      action: {
+        type: "CALL_NUMBER",
+        number: normalizePhoneNumber(requested),
+      },
+    };
+  }
+
+  let phoneLabel: string | undefined;
+  const labelMatch = requested.match(/\s+(?:al|a la)\s+(trabajo|oficina|m[oó]vil|celular|casa|hogar)$/iu);
+  if (labelMatch) {
+    requested = requested.slice(0, labelMatch.index).trim();
+    phoneLabel = normalizePhoneLabel(labelMatch[1]);
+  }
+  if (!requested) return null;
+
+  return {
+    handled: true,
+    reply: "Buscando el contacto.",
+    action: {
+      type: "CALL_CONTACT",
+      query: requested,
+      ...(phoneLabel ? { phoneLabel } : {}),
+    },
+  };
+}
+
+function isPhoneNumber(value: string): boolean {
+  return /^\+?[\d\s()-]+$/.test(value) && value.replace(/\D/g, "").length >= 4;
+}
+
+function normalizePhoneNumber(value: string): string {
+  const prefix = value.trim().startsWith("+") ? "+" : "";
+  return prefix + value.replace(/\D/g, "");
+}
+
+function normalizePhoneLabel(value: string): string {
+  const label = normalize(value);
+  if (label === "oficina") return "trabajo";
+  if (label === "celular") return "movil";
+  if (label === "hogar") return "casa";
+  return label;
 }

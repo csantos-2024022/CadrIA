@@ -31,7 +31,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cadria.app.auth.GoogleAuthManager
+import com.cadria.app.calls.PendingCallNotification
+import com.cadria.app.device.DeviceActionExecutor
+import com.cadria.app.device.DeviceActionResult
 import com.cadria.app.network.BackendClient
+import com.cadria.app.network.DeviceAction
 import com.cadria.app.assistant.AssistantTurnProcessor
 import com.cadria.app.state.CadrIAState
 import com.cadria.app.ui.assistant.CadrIAOrb
@@ -120,6 +124,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var googleConnected by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
     var showControls by remember { mutableStateOf(false) }
+    var pendingPhoneAction by remember { mutableStateOf<DeviceAction?>(null) }
+    var pendingPhonePermission by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val hazeState = remember { HazeState() }
@@ -171,6 +177,11 @@ fun ChatScreen(incomingIntent: Intent? = null) {
 
                     if (voiceEnabled) {
                         ttsController.speak(turn.reply)
+                    }
+
+                    turn.actionResult?.requiredPermission?.let { permission ->
+                        pendingPhoneAction = turn.action
+                        pendingPhonePermission = permission
                     }
                 }
                 .onFailure { err ->
@@ -316,10 +327,64 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
 
+    fun handleContinuedPhoneAction(action: DeviceAction, result: DeviceActionResult) {
+        val reply = result.reply ?: if (result.success) {
+            "Acción completada."
+        } else {
+            "No pude completar la llamada."
+        }
+        messages = messages + ChatMessage(reply, isUser = false)
+        if (voiceEnabled) scope.launch { ttsController.speak(reply) }
+
+        pendingPhoneAction = if (result.requiredPermission != null) action else null
+        pendingPhonePermission = result.requiredPermission
+    }
+
+    val phonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingPhoneAction
+        val requestedPermission = pendingPhonePermission
+        pendingPhonePermission = null
+
+        if (granted && action != null) {
+            handleContinuedPhoneAction(action, DeviceActionExecutor.execute(context, action))
+        } else {
+            pendingPhoneAction = null
+            val reply = when (requestedPermission) {
+                Manifest.permission.READ_CONTACTS ->
+                    "No puedo buscar el contacto sin permiso para acceder a tus contactos."
+                Manifest.permission.CALL_PHONE ->
+                    "No puedo iniciar la llamada sin el permiso de teléfono."
+                else -> "No puedo continuar sin el permiso solicitado."
+            }
+            messages = messages + ChatMessage(reply, isUser = false)
+        }
+    }
+
+    LaunchedEffect(pendingPhonePermission) {
+        pendingPhonePermission?.let(phonePermissionLauncher::launch)
+    }
+
     LaunchedEffect(incomingIntent) {
         if (incomingIntent?.getBooleanExtra(WakeWordForegroundService.EXTRA_AUTO_LISTEN, false) == true) {
             incomingIntent.removeExtra(WakeWordForegroundService.EXTRA_AUTO_LISTEN)
             voiceCoordinator.requestSpeech(VoiceActivationSource.MANUAL)
+        }
+
+        val pendingType = incomingIntent?.getStringExtra(PendingCallNotification.EXTRA_ACTION_TYPE)
+        if (pendingType == "CALL_CONTACT" || pendingType == "CALL_NUMBER") {
+            val action = DeviceAction(
+                type = pendingType,
+                query = incomingIntent.getStringExtra(PendingCallNotification.EXTRA_QUERY),
+                number = incomingIntent.getStringExtra(PendingCallNotification.EXTRA_NUMBER),
+                phoneLabel = incomingIntent.getStringExtra(PendingCallNotification.EXTRA_PHONE_LABEL),
+            )
+            incomingIntent.removeExtra(PendingCallNotification.EXTRA_ACTION_TYPE)
+            incomingIntent.removeExtra(PendingCallNotification.EXTRA_QUERY)
+            incomingIntent.removeExtra(PendingCallNotification.EXTRA_NUMBER)
+            incomingIntent.removeExtra(PendingCallNotification.EXTRA_PHONE_LABEL)
+            handleContinuedPhoneAction(action, DeviceActionExecutor.execute(context, action))
         }
     }
 

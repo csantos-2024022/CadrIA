@@ -3,6 +3,7 @@ package com.cadria.app.assistant
 import android.content.Context
 import com.cadria.app.device.DeviceActionExecutor
 import com.cadria.app.device.DeviceActionResult
+import com.cadria.app.device.DeviceActionExecutionMode
 import com.cadria.app.network.BackendClient
 import com.cadria.app.network.ChatResponse
 import com.cadria.app.network.DeviceAction
@@ -30,9 +31,10 @@ class AssistantTurnProcessor(
         fun create(
             context: Context,
             canExecuteAction: (DeviceAction) -> Boolean = { true },
+            executionMode: DeviceActionExecutionMode = DeviceActionExecutionMode.DIRECT,
         ): AssistantTurnProcessor = AssistantTurnProcessor(
             sendMessage = BackendClient::sendMessage,
-            executeAction = { DeviceActionExecutor.execute(context, it) },
+            executeAction = { DeviceActionExecutor.execute(context, it, executionMode) },
             canExecuteAction = canExecuteAction,
         )
     }

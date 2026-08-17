@@ -17,6 +17,7 @@ import com.cadria.app.CrashLogger
 import com.cadria.app.MainActivity
 import com.cadria.app.assistant.AssistantActionStatus
 import com.cadria.app.assistant.AssistantTurnProcessor
+import com.cadria.app.device.DeviceActionExecutionMode
 import com.cadria.app.voice.TextToSpeechController
 import com.cadria.app.voice.VoskBackgroundSpeechRecognitionController
 import com.cadria.app.voice.VoskRecognitionState
@@ -69,7 +70,11 @@ class WakeWordForegroundService : Service() {
     private var assistantTurnJob: Job? = null
     private lateinit var textToSpeechController: TextToSpeechController
     private val assistantTurnProcessor by lazy {
-        AssistantTurnProcessor.create(this) { action -> action.type != "OPEN_APP" }
+        AssistantTurnProcessor.create(
+            context = this,
+            canExecuteAction = { action -> action.type != "OPEN_APP" },
+            executionMode = DeviceActionExecutionMode.BACKGROUND_NOTIFICATION,
+        )
     }
 
     override fun onCreate() {

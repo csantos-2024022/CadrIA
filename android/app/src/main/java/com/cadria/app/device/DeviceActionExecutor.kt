@@ -8,21 +8,33 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import com.cadria.app.calls.CallController
+import com.cadria.app.calls.CallExecutionMode
 
 
 data class DeviceActionResult(
     val success: Boolean,
-    val reply: String? = null
+    val reply: String? = null,
+    val requiredPermission: String? = null,
 )
+
+enum class DeviceActionExecutionMode { DIRECT, BACKGROUND_NOTIFICATION }
 
 object DeviceActionExecutor {
 
     fun execute(
         context: Context,
-        action: DeviceAction
+        action: DeviceAction,
+        mode: DeviceActionExecutionMode = DeviceActionExecutionMode.DIRECT,
     ): DeviceActionResult {
 
         return when (action.type) {
+
+            "CALL_CONTACT", "CALL_NUMBER" -> CallController(context).execute(
+                action,
+                if (mode == DeviceActionExecutionMode.DIRECT) CallExecutionMode.DIRECT
+                else CallExecutionMode.BACKGROUND_NOTIFICATION,
+            )
 
             "TORCH_ON" -> setTorch(
     context = context,

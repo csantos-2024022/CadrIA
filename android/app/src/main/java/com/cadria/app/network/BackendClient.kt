@@ -8,7 +8,10 @@ import java.net.URL
 
 data class DeviceAction(
     val type: String,
-    val target: String? = null
+    val target: String? = null,
+    val query: String? = null,
+    val number: String? = null,
+    val phoneLabel: String? = null,
 )
 
 data class ChatResponse(
@@ -114,7 +117,10 @@ object BackendClient {
 
                             DeviceAction(
                                 type = actionJson.getString("type"),
-                                target = targetValue
+                                target = targetValue,
+                                query = actionJson.optString("query").takeIf { it.isNotBlank() },
+                                number = actionJson.optString("number").takeIf { it.isNotBlank() },
+                                phoneLabel = actionJson.optString("phoneLabel").takeIf { it.isNotBlank() },
                             )
 
                         } else {
