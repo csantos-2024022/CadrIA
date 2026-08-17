@@ -12,7 +12,7 @@ export type ClockRouteResult = {
 };
 
 export function routeAlarmOrTimer(userMessage: string): ClockRouteResult | null {
-  const message = normalize(userMessage);
+  const message = normalizeSpanish(userMessage);
   return routeAlarm(message) ?? routeTimer(message);
 }
 
@@ -46,14 +46,14 @@ function routeAlarm(message: string): ClockRouteResult | null {
 
 function routeTimer(message: string): ClockRouteResult | null {
   let expression: string | undefined;
-  const explicit = message.match(/^(?:pon )?(?:un )?temporizador(?: de)?(?: (.*))?$/u);
+  const explicit = message.match(/^(?:(?:pon|dame|ponme) )?(?:un )?temporizador(?: de)?(?: (.*))?$/u);
   if (explicit) {
     expression = explicit[1]?.trim();
     if (!expression) {
       return { handled: true, reply: "No entendí cuánto debe durar el temporizador." };
     }
   } else {
-    const short = message.match(/^(?:pon|cuenta) (.+)$/u);
+    const short = message.match(/^(?:ponme|dame|pon|cuenta|avisame en|recuerdame en) (.+)$/u);
     if (!short) return null;
     expression = short[1].trim();
   }
@@ -106,7 +106,11 @@ function parseTime(expression: string): { hour: number; minute: number } | null 
 }
 
 function parseDuration(expression: string): number | null {
-  const cleaned = expression.replace(/\by\b/gu, " ").replace(/\s+/g, " ").trim();
+  const idiomatic = expression
+    .replace(/^media hora$/u, "30 minutos")
+    .replace(/^(?:un )?cuarto de hora$/u, "15 minutos")
+    .replace(/^una? hora y media$/u, "1 hora 30 minutos");
+  const cleaned = idiomatic.replace(/\by\b/gu, " ").replace(/\s+/g, " ").trim();
   const part = /(\d+|[a-z]+)\s*(horas?|minutos?|segundos?)/gu;
   let seconds = 0;
   let consumed = "";
@@ -128,17 +132,13 @@ function parseSpanishNumber(value: string): number | null {
     seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12,
     trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17,
     dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintidos: 22,
-    veintitres: 23, veinticuatro: 24, treinta: 30,
+    veintitres: 23, veinticuatro: 24, treinta: 30, cuarenta: 40,
+    cincuenta: 50, sesenta: 60, noventa: 90,
   };
   return numbers[value.trim()] ?? null;
-}
-
-function normalize(value: string): string {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[¿?¡!.,]/g, "").replace(/\s+/g, " ").trim()
-    .replace(/\ba m\b/g, "am").replace(/\bp m\b/g, "pm");
 }
 
 function inRange(value: number, min: number, max: number): boolean {
   return value >= min && value <= max;
 }
+import { normalizeSpanish } from "./spanishNormalizer.js";

@@ -5,16 +5,16 @@ export type MediaRouteResult = {
 };
 
 export function routeMediaControl(userMessage: string): MediaRouteResult | null {
-  const message = normalize(userMessage);
+  const message = normalizeSpanish(userMessage);
 
   const routes: Array<{ phrases: string[]; type: string; reply: string }> = [
     {
-      phrases: ["pausa", "pausa la musica", "deten la musica"],
+      phrases: ["pausa", "pon pausa", "pausa la musica", "para la musica", "para la musica un momento", "deten la musica", "deten la musica un momento"],
       type: "MEDIA_PAUSE",
       reply: "Pausando la música.",
     },
     {
-      phrases: ["reanuda", "reanuda la musica", "continua la musica", "pon la musica"],
+      phrases: ["reanuda", "reanuda la musica", "continua la musica", "continua lo que estaba escuchando", "sigue con la musica", "pon la musica"],
       type: "MEDIA_PLAY",
       reply: "Continuando la música.",
     },
@@ -39,7 +39,4 @@ export function routeMediaControl(userMessage: string): MediaRouteResult | null 
   return route ? { handled: true, reply: route.reply, action: { type: route.type } } : null;
 }
 
-function normalize(value: string): string {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[¿?¡!.,]/g, "").replace(/\s+/g, " ").trim();
-}
+import { normalizeSpanish } from "./spanishNormalizer.js";

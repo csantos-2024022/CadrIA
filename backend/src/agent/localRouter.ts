@@ -1,6 +1,7 @@
 import { executeTool } from "../tools/registry.js";
 import { routeAlarmOrTimer } from "./alarmRouter.js";
 import { routeMediaControl } from "./mediaRouter.js";
+import { normalizeSpanish } from "./spanishNormalizer.js";
 
 export type LocalRouteResult = {
   handled: boolean;
@@ -29,7 +30,7 @@ export type LocalRouteResult = {
 export async function tryLocalRoute(
   userMessage: string
 ): Promise<LocalRouteResult> {
-  const message = normalize(userMessage);
+  const message = normalizeSpanish(userMessage);
 
   const callRoute = routeCall(userMessage);
   if (callRoute) return callRoute;
@@ -400,7 +401,12 @@ if (matchesAny(message, volumeMutePatterns)) {
 
 const torchOnPatterns = [
   "enciende la linterna",
+  "enciendeme la linterna",
+  "enciendeme la luz",
   "prende la linterna",
+  "prendeme la linterna",
+  "prende la luz",
+  "prendeme la luz",
   "activa la linterna",
   "enciende el flash",
   "prende el flash",
@@ -418,6 +424,7 @@ if (matchesAny(message, torchOnPatterns)) {
 
 const torchOffPatterns = [
   "apaga la linterna",
+  "apaga la luz",
   "desactiva la linterna",
   "apaga el flash",
 ];
@@ -455,21 +462,11 @@ function formatCalendarDate(value: string): string {
   }).format(date);
 }
 
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[¿?¡!.,]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function matchesAny(message: string, patterns: string[]): boolean {
   return patterns.some(
     (pattern) =>
-      message === normalize(pattern) ||
-      message.startsWith(`${normalize(pattern)} `)
+      message === normalizeSpanish(pattern) ||
+      message.startsWith(`${normalizeSpanish(pattern)} `)
   );
 }
 
@@ -486,7 +483,7 @@ function formatGuatemalaTime(iso: string): string {
 
 function routeCall(userMessage: string): LocalRouteResult | null {
   const command = userMessage.trim().match(
-    /^(?:(?:por favor|puedes)\s+)?(?:llama(?:r)?|marca(?:r)?)(?:\s+(?:a|al))?\s+(.+?)\s*[.!?]*$/iu
+    /^(?:(?:por favor|puedes|podr[ií]as)\s+)?(?:llama(?:r)?|ll[aá]male|marca(?:r)?|m[aá]rcale|quiero hablar con)(?:\s+(?:a|al))?\s+(.+?)\s*[.!?]*$/iu
   );
   if (!command) return null;
 
@@ -531,7 +528,7 @@ function normalizePhoneNumber(value: string): string {
 }
 
 function normalizePhoneLabel(value: string): string {
-  const label = normalize(value);
+  const label = normalizeSpanish(value);
   if (label === "oficina") return "trabajo";
   if (label === "celular") return "movil";
   if (label === "hogar") return "casa";

@@ -1,11 +1,16 @@
 import type { AIProvider, AIMessage } from "../ai/providers/AIProvider.js";
 import { toolDefinitions, executeTool } from "../tools/registry.js";
 import { tryLocalRoute } from "./localRouter.js";
+import { semanticActionTool, validateSemanticAction } from "./semanticAction.js";
 
 const SYSTEM_PROMPT = `Eres CadrIA, un asistente personal para Android.
 Respondes de forma breve, clara y natural, como en una conversación hablada.
 Usa las Tools disponibles cuando la pregunta lo requiera; no inventes datos
-que una Tool podría darte con certeza (hora, batería, notificaciones, etc).`;
+que una Tool podría darte con certeza (hora, batería, notificaciones, etc).
+El router local ya se ejecutó. Usa proposeDeviceAction solo si hay una intención
+Android permitida y parámetros explícitos. No elijas contactos ambiguos ni
+inventes destinatarios. Para conversación normal o frases ambiguas usa UNKNOWN
+y responde de forma conversacional después del resultado de la Tool.`;
 
 /**
  * Límite de rondas de Tool Calling en un mismo turno. Es una salvaguarda:
@@ -66,13 +71,18 @@ if (localResult.handled && localResult.reply) {
     const response = await provider.complete({
       messages,
       systemPrompt: SYSTEM_PROMPT,
-      tools: toolDefinitions,
+      tools: [semanticActionTool, ...toolDefinitions],
     });
 
     if (response.stopReason !== "tool_use" || !response.toolCalls?.length) {
 return {
   reply: response.text ?? "(sin respuesta)",
 };    }
+
+    for (const call of response.toolCalls) {
+      const proposed = validateSemanticAction(call);
+      if (proposed) return proposed;
+    }
 
     // Registramos el turno del asistente (lo que dijo + qué Tools pidió).
     messages.push({
@@ -84,6 +94,13 @@ return {
     // Ejecutamos cada Tool solicitada y devolvemos el resultado en formato
     // tool_result nativo, no como texto plano.
     for (const call of response.toolCalls) {
+      if (call.name === semanticActionTool.name) {
+        messages.push({
+          role: "tool_result", toolCallId: call.id, toolName: call.name,
+          content: JSON.stringify({ accepted: false, reason: "UNKNOWN_OR_INVALID" }), isError: true,
+        });
+        continue;
+      }
       try {
         const result = await executeTool(call.name, call.input);
         messages.push({

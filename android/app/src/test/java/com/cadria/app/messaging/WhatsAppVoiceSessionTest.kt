@@ -35,11 +35,24 @@ class WhatsAppVoiceSessionTest {
         assertNull(WhatsAppVoiceCommandParser.parse("Busca restaurantes cerca"))
     }
 
+    @Test fun `parsea variantes naturales preservando literalmente el cuerpo`() {
+        listOf("Dile", "Avísale", "Mándale", "Escríbele").forEach { verb ->
+            assertEquals(
+                WhatsAppVoiceCommand.NewMessage("mamá", null, "Mañana llego a las 7:30"),
+                WhatsAppVoiceCommandParser.parse("$verb a mamá que Mañana llego a las 7:30"),
+            )
+        }
+        assertEquals(
+            WhatsAppVoiceCommand.NewMessage("mamá", null, "voy en camino"),
+            WhatsAppVoiceCommandParser.parse("Manda un WhatsApp a mamá diciendo que voy en camino"),
+        )
+    }
+
     @Test fun `clasifica confirmaciones sin modelo`() {
-        listOf("sí", "envíalo", "dale").forEach {
+        listOf("sí", "sí envíalo", "envíalo", "dale", "hazlo").forEach {
             assertEquals(VoiceConfirmation.POSITIVE, WhatsAppVoiceCommandParser.confirmation(it))
         }
-        listOf("no", "cancela", "no lo envíes").forEach {
+        listOf("no", "cancela", "no lo envíes", "mejor no", "déjalo").forEach {
             assertEquals(VoiceConfirmation.NEGATIVE, WhatsAppVoiceCommandParser.confirmation(it))
         }
         listOf("quizás", "").forEach {
@@ -96,6 +109,16 @@ class WhatsAppVoiceSessionTest {
         assertEquals(
             WhatsAppVoiceOutcome.Completed("¿A quién quieres responderle?"),
             expired.session.handle("Respóndele que ya voy"),
+        )
+    }
+
+    @Test fun `contexto se puede limpiar sin conservar la conversacion`() {
+        val fixture = Fixture()
+        fixture.session.handle("Qué me escribió mamá")
+        fixture.session.clearContext()
+        assertEquals(
+            WhatsAppVoiceOutcome.Completed("¿A quién quieres responderle?"),
+            fixture.session.handle("Respóndele que ya voy"),
         )
     }
 

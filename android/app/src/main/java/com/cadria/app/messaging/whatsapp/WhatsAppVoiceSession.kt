@@ -39,7 +39,7 @@ class WhatsAppVoiceSession(
     private val replyController: NotificationReplyController = NotificationReplyServices.controller,
     private val now: () -> Long = System::currentTimeMillis,
     private val ttlMillis: Long = 90_000L,
-    private val contextTtlMillis: Long = 90_000L,
+    private val contextTtlMillis: Long = 180_000L,
 ) {
     private val lock = Any()
     private var pending: PendingMessage? = null
@@ -95,6 +95,10 @@ class WhatsAppVoiceSession(
     fun cancel() = synchronized(lock) {
         pending = pending?.copy(state = PendingMessageState.CANCELED)
         pending = null
+    }
+
+    fun clearContext() = synchronized(lock) {
+        context = null
     }
 
     private fun prepareReplyLocked(command: WhatsAppVoiceCommand.Reply): WhatsAppVoiceOutcome {

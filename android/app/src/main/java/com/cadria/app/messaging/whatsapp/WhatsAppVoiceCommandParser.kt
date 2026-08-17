@@ -16,11 +16,11 @@ object WhatsAppVoiceCommandParser {
     private val explicitReply = Regex("^\\s*$verb\\s+(?:a\\s+)?(.+?)\\s+que\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
     private val contextualReply = Regex("^\\s*$verb\\s+que\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
     private val simpleNewMessage = Regex(
-        "^\\s*(?:dile|escr[ií]bele|av[ií]sale)\\s+a\\s+(.+?)(?:\\s+al\\s+(celular|m[oó]vil|trabajo|casa))?\\s+que\\s+(.+?)\\s*$",
+        "^\\s*(?:dile|escr[ií]bele|av[ií]sale|m[aá]ndale|env[ií]ale)\\s+a\\s+(.+?)(?:\\s+al\\s+(celular|m[oó]vil|trabajo|casa))?\\s+que\\s+(.+?)\\s*$",
         RegexOption.IGNORE_CASE,
     )
     private val explicitNewMessage = Regex(
-        "^\\s*(?:m[aá]ndale|env[ií]ale)\\s+(?:un\\s+)?(?:mensaje|whatsapp)\\s+a\\s+(.+?)(?:\\s+al\\s+(celular|m[oó]vil|trabajo|casa))?\\s+(?:diciendo\\s+que|que)\\s+(.+?)\\s*$",
+        "^\\s*(?:m[aá]ndale|env[ií]ale|manda|env[ií]a)\\s+(?:un\\s+)?(?:mensaje|whatsapp)\\s+a\\s+(.+?)(?:\\s+al\\s+(celular|m[oó]vil|trabajo|casa))?\\s+(?:diciendo\\s+que|que)\\s+(.+?)\\s*$",
         RegexOption.IGNORE_CASE,
     )
     private val readConversation = Regex(
@@ -58,8 +58,8 @@ object WhatsAppVoiceCommandParser {
     fun confirmation(text: String): VoiceConfirmation {
         val normalized = ContactNormalizer.normalize(text)
         return when (normalized) {
-            "si", "envialo", "manda", "mandalo", "confirmar", "confirmo", "dale", "hazlo" -> VoiceConfirmation.POSITIVE
-            "no", "cancela", "cancelar", "no lo envies", "olvidalo" -> VoiceConfirmation.NEGATIVE
+            "si", "si envialo", "envialo", "manda", "mandalo", "confirmar", "confirmo", "dale", "hazlo" -> VoiceConfirmation.POSITIVE
+            "no", "cancela", "cancelar", "no lo envies", "mejor no", "dejalo", "olvidalo" -> VoiceConfirmation.NEGATIVE
             else -> VoiceConfirmation.UNKNOWN
         }
     }
