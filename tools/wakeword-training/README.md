@@ -45,3 +45,16 @@ This workaround must be revisited before full-scale Phase 3 training. In
 particular, production training still needs large real negative feature sets,
 augmentation/RIR data, robust validation, and a reproducible Piper voice mix.
 
+## Experimental CadrIA v0.1
+
+After the smoke test succeeds, the first multi-voice experimental model can be
+trained with:
+
+```powershell
+.\tools\wakeword-training\train-cadria.ps1
+```
+
+This CPU pipeline creates a reproducible synthetic train/validation split,
+controlled acoustic augmentations, threshold metrics, PyTorch/ONNX parity
+checks, and `output/cadria_v0.1.onnx`. All datasets and generated artifacts
+remain ignored. The model is not copied into Android automatically.
