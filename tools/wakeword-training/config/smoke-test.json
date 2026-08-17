@@ -1,0 +1,33 @@
+{
+  "seed": 20260817,
+  "sample_rate": 16000,
+  "clip_samples": 32000,
+  "positive_text": "Cádria",
+  "positive_train_count": 20,
+  "positive_validation_count": 8,
+  "negative_phrases": [
+    "cada día",
+    "cadera",
+    "Adrián",
+    "Andrea",
+    "abre el calendario",
+    "qué hora es",
+    "pon música",
+    "llama a mamá",
+    "envía un mensaje",
+    "buenos días"
+  ],
+  "negative_repetitions": 2,
+  "training_steps": 30,
+  "batch_size": 16,
+  "learning_rate": 0.001,
+  "layer_size": 32,
+  "onnx_opset": 13,
+  "piper_voice": "es_ES-carlfm-x_low",
+  "piper_model_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/carlfm/x_low/es_ES-carlfm-x_low.onnx",
+  "piper_model_sha256": "d69677323a907cd4963f42b29c20a98b5d6bfa7f3e64df339915e4650c00d125",
+  "piper_config_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/carlfm/x_low/es_ES-carlfm-x_low.onnx.json",
+  "piper_config_sha256": "d9bdfa9ff01eb2bc9e62e7d2593939d1e4c4d8eb7cf75f972731539d12399966",
+  "melspectrogram_sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+  "embedding_model_sha256": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f"
+}

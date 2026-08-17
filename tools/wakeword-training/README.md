@@ -1,0 +1,47 @@
+# CadrIA custom wake word training smoke test
+
+This directory is an isolated, CPU-only feasibility test. It does **not** modify
+the production `Hey Jarvis` model or copy generated models into Android.
+
+## Run
+
+Requirements: Docker Desktop running with Linux containers and about 3 GB of
+memory available to the container.
+
+```powershell
+.\tools\wakeword-training\smoke-test.ps1
+```
+
+Use `-Rebuild` only when the Dockerfile or dependency lock changes. Generated
+audio, features, reports, checkpoints, caches, and `cadria_smoke.onnx` are kept
+locally in ignored directories.
+
+## Reproducibility decisions
+
+- Base image: Python 3.10.16 slim Bookworm, pinned by digest.
+- openWakeWord: commit `368c03716d1e92591906a84949bc477f3a834455`
+  (2025-12-30), version 0.6.0. This revision retains the `[16,96]` classifier
+  contract and exports ONNX at opset 13 while making TFLite conversion optional.
+- Piper: `piper-tts==1.2.0`, voice `es_ES-carlfm-x_low`.
+- Pronunciation used by the smoke test: `Cádria`.
+- Random seed: `20260817`.
+
+The official `AudioFeatures` ONNX pipeline is used for the melspectrogram and
+Google speech embedding backbone. The small classifier follows openWakeWord's
+documented DNN structure and is trained for only 30 optimizer steps. Its output
+is a technical artifact, not a usable wake-word model.
+
+## Controlled workaround
+
+The upstream all-in-one training CLI imports its complete augmentation and
+legacy conversion stack even when only a small subset is requested. At this
+revision that includes a `tensorflow-cpu==2.8.1` pin, which has no supported
+Python 3.10 wheel, as well as large production datasets and the external
+`piper-sample-generator` API. The smoke test therefore calls the official
+feature extractor directly, uses Piper's pinned Python API, and performs the
+minimal PyTorch classifier loop/export locally. No upstream source is patched.
+
+This workaround must be revisited before full-scale Phase 3 training. In
+particular, production training still needs large real negative feature sets,
+augmentation/RIR data, robust validation, and a reproducible Piper voice mix.
+

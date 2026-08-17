@@ -1,0 +1,22 @@
+# Generated smoke-test data and artifacts. Never commit these directories.
+/cache/
+/data/
+/output/
+/checkpoints/
+/.venv/
+/reports/
+
+# Python and local tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Audio and generated models are always local artifacts.
+*.wav
+*.npy
+*.npz
+*.pt
+*.pth
+*.onnx
+*.tflite
+
