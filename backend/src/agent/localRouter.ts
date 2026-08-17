@@ -1,4 +1,5 @@
 import { executeTool } from "../tools/registry.js";
+import { routeAlarmOrTimer } from "./alarmRouter.js";
 import { routeMediaControl } from "./mediaRouter.js";
 
 export type LocalRouteResult = {
@@ -10,6 +11,11 @@ export type LocalRouteResult = {
     query?: string;
     number?: string;
     phoneLabel?: string;
+    hour?: number;
+    minute?: number;
+    dayOffset?: number;
+    durationSeconds?: number;
+    label?: string;
   };
 };
 
@@ -27,6 +33,9 @@ export async function tryLocalRoute(
 
   const callRoute = routeCall(userMessage);
   if (callRoute) return callRoute;
+
+  const clockRoute = routeAlarmOrTimer(userMessage);
+  if (clockRoute) return clockRoute;
 
   const mediaRoute = routeMediaControl(userMessage);
   if (mediaRoute) return mediaRoute;

@@ -10,6 +10,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import com.cadria.app.calls.CallController
 import com.cadria.app.calls.CallExecutionMode
+import com.cadria.app.device.alarm.AlarmController
+import com.cadria.app.device.alarm.ClockExecutionMode
 import com.cadria.app.media.MediaCommand
 import com.cadria.app.media.MediaControllerManager
 
@@ -36,6 +38,12 @@ object DeviceActionExecutor {
                 action,
                 if (mode == DeviceActionExecutionMode.DIRECT) CallExecutionMode.DIRECT
                 else CallExecutionMode.BACKGROUND_NOTIFICATION,
+            )
+
+            "SET_ALARM", "SET_TIMER" -> AlarmController(context).execute(
+                action,
+                if (mode == DeviceActionExecutionMode.DIRECT) ClockExecutionMode.DIRECT
+                else ClockExecutionMode.BACKGROUND_NOTIFICATION,
             )
 
             "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_PLAY_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS" -> {

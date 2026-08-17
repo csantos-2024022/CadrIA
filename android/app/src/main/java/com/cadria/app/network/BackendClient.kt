@@ -12,6 +12,11 @@ data class DeviceAction(
     val query: String? = null,
     val number: String? = null,
     val phoneLabel: String? = null,
+    val hour: Int? = null,
+    val minute: Int? = null,
+    val dayOffset: Int? = null,
+    val durationSeconds: Int? = null,
+    val label: String? = null,
 )
 
 data class ChatResponse(
@@ -121,6 +126,11 @@ object BackendClient {
                                 query = actionJson.optString("query").takeIf { it.isNotBlank() },
                                 number = actionJson.optString("number").takeIf { it.isNotBlank() },
                                 phoneLabel = actionJson.optString("phoneLabel").takeIf { it.isNotBlank() },
+                                hour = actionJson.optIntOrNull("hour"),
+                                minute = actionJson.optIntOrNull("minute"),
+                                dayOffset = actionJson.optIntOrNull("dayOffset"),
+                                durationSeconds = actionJson.optIntOrNull("durationSeconds"),
+                                label = actionJson.optString("label").takeIf { it.isNotBlank() },
                             )
 
                         } else {
@@ -276,3 +286,6 @@ object BackendClient {
             }
         }
 }
+
+private fun JSONObject.optIntOrNull(name: String): Int? =
+    if (has(name) && !isNull(name)) optInt(name) else null

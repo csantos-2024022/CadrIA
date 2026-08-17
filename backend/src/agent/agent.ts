@@ -30,6 +30,11 @@ export type AgentResult = {
     query?: string;
     number?: string;
     phoneLabel?: string;
+    hour?: number;
+    minute?: number;
+    dayOffset?: number;
+    durationSeconds?: number;
+    label?: string;
   };
 };
 
