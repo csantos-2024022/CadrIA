@@ -1,5 +1,6 @@
 package com.cadria.app.ui.assistant
 
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,23 +9,28 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cadria.app.state.CadrIAState
-import com.cadria.app.ui.theme.AccentBlue
-import com.cadria.app.ui.theme.AccentCyan
 import com.cadria.app.ui.theme.AccentMagenta
 import com.cadria.app.ui.theme.AccentPurple
-import com.cadria.app.ui.theme.OrbCore
+import com.cadria.app.ui.theme.AccentViolet
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -32,298 +38,217 @@ import kotlin.math.sin
 fun CadrIAOrb(
     state: CadrIAState,
     modifier: Modifier = Modifier,
-    size: Dp = 190.dp
+    size: Dp = 200.dp,
 ) {
-    val transition = rememberInfiniteTransition(
-        label = "CadrIAOrbTransition"
-    )
-
-    // Respiración general
-    val breath by transition.animateFloat(
-        initialValue = 0f,
+    val motion = rememberInfiniteTransition(label = "orbInternalMotion")
+    val speed = when (state) {
+        CadrIAState.THINKING -> 3_800
+        CadrIAState.SPEAKING -> 2_200
+        CadrIAState.LISTENING, CadrIAState.WAKE_WORD_DETECTED -> 3_000
+        CadrIAState.IDLE -> 7_800
+    }
+    val driftA by motion.animateFloat(
+        initialValue = -1f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (state) {
-                    CadrIAState.IDLE -> 2600
-                    CadrIAState.LISTENING -> 900
-                    CadrIAState.THINKING -> 1300
-                    CadrIAState.SPEAKING -> 700
-                    CadrIAState.WAKE_WORD_DETECTED -> 450
-                },
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "OrbBreath"
+        animationSpec = infiniteRepeatable(tween(speed, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "orbDriftA",
     )
-
-    // Rotación visual para THINKING
-    val rotation by transition.animateFloat(
+    val driftB by motion.animateFloat(
+        initialValue = 1f,
+        targetValue = -1f,
+        animationSpec = infiniteRepeatable(tween((speed * 1.37f).toInt(), easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "orbDriftB",
+    )
+    val orbit by motion.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 5000,
-                easing = LinearEasing
-            )
-        ),
-        label = "OrbRotation"
+        animationSpec = infiniteRepeatable(tween((speed * 1.85f).toInt(), easing = LinearEasing)),
+        label = "orbParticleOrbit",
+    )
+    val breath by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(if (state == CadrIAState.IDLE) 3_400 else 1_150, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "orbBreath",
     )
 
-    // Halos exteriores
-    val haloPulse by transition.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (state) {
-                    CadrIAState.LISTENING -> 950
-                    CadrIAState.SPEAKING -> 700
-                    CadrIAState.WAKE_WORD_DETECTED -> 400
-                    else -> 2200
-                }
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "HaloPulse"
-    )
-
-    val orbScale = when (state) {
-        CadrIAState.IDLE ->
-            0.97f + (breath * 0.03f)
-
-        CadrIAState.WAKE_WORD_DETECTED ->
-            1.03f + (breath * 0.06f)
-
-        CadrIAState.LISTENING ->
-            0.98f + (breath * 0.05f)
-
-        CadrIAState.THINKING ->
-            1f
-
-        CadrIAState.SPEAKING ->
-            0.98f + (breath * 0.07f)
+    val energy = when (state) {
+        CadrIAState.IDLE -> .42f
+        CadrIAState.WAKE_WORD_DETECTED -> .92f
+        CadrIAState.LISTENING -> .78f
+        CadrIAState.THINKING -> .72f
+        CadrIAState.SPEAKING -> .84f
     }
 
-    val haloAlpha = when (state) {
-        CadrIAState.IDLE -> 0.16f
-        CadrIAState.WAKE_WORD_DETECTED -> 0.52f
-        CadrIAState.LISTENING -> 0.38f
-        CadrIAState.THINKING -> 0.30f
-        CadrIAState.SPEAKING -> 0.42f
-    }
-
-    Box(
-        modifier = modifier.size(size)
-    ) {
-
-        // ─────────────────────────────
-        // Glow difuso exterior
-        // ─────────────────────────────
-
-        Canvas(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer {
-                    scaleX = haloPulse
-                    scaleY = haloPulse
-                    alpha = haloAlpha
-                }
-                .blur(24.dp)
-        ) {
-            val center = Offset(
-                this.size.width / 2f,
-                this.size.height / 2f
-            )
-
+    Box(modifier = modifier.size(size)) {
+        // 1. Halo exterior difuso: separado para que el blur no afecte el cristal.
+        Canvas(Modifier.fillMaxSize().blur(24.dp)) {
+            val center = Offset(this.size.width / 2f, this.size.height * .47f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        AccentPurple.copy(alpha = 0.75f),
-                        AccentBlue.copy(alpha = 0.35f),
-                        Color.Transparent
+                    listOf(
+                        AccentPurple.copy(alpha = (.13f + breath * .05f) * energy),
+                        AccentViolet.copy(alpha = .07f * energy),
+                        Color.Transparent,
                     ),
-                    center = center,
-                    radius = this.size.minDimension * 0.52f
+                    center,
+                    this.size.minDimension * .52f,
                 ),
-                radius = this.size.minDimension * 0.48f,
-                center = center
+                radius = this.size.minDimension * .49f,
+                center = center,
             )
         }
 
-        // ─────────────────────────────
-        // Halo fino exterior
-        // ─────────────────────────────
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(this.size.width / 2f, this.size.height * .45f)
+            val radius = this.size.minDimension * .345f
+            val sphereRect = Rect(center - Offset(radius, radius), Size(radius * 2f, radius * 2f))
+            val sphereClip = Path().apply { addOval(sphereRect) }
 
-        Canvas(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer {
-                    scaleX = haloPulse
-                    scaleY = haloPulse
-                }
-        ) {
-            val center = Offset(
-                this.size.width / 2f,
-                this.size.height / 2f
-            )
+            // 2. Suspensión: reflejos elípticos, sin plataforma sólida.
+            repeat(3) { index ->
+                val expansion = index * 12.dp.toPx()
+                drawOval(
+                    color = AccentPurple.copy(alpha = (.075f - index * .018f) * energy),
+                    topLeft = Offset(center.x - radius * .72f - expansion, center.y + radius * .93f + index * 4.dp.toPx()),
+                    size = Size(radius * 1.44f + expansion * 2f, 8.dp.toPx() + index * 3.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
 
-            val radius = this.size.minDimension * 0.43f
-
-            drawCircle(
-                color = AccentCyan.copy(
-                    alpha = haloAlpha * 0.38f
-                ),
-                radius = radius
-            )
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.92f),
-                radius = radius - 2.dp.toPx()
-            )
-        }
-
-        // ─────────────────────────────
-        // Orb principal
-        // ─────────────────────────────
-
-        Canvas(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer {
-                    scaleX = orbScale
-                    scaleY = orbScale
-
-                    rotationZ =
-                        if (state == CadrIAState.THINKING)
-                            rotation
-                        else
-                            0f
-                }
-        ) {
-            val center = Offset(
-                this.size.width / 2f,
-                this.size.height / 2f
-            )
-
-            val radius =
-                this.size.minDimension * 0.34f
-
-            val radians =
-                Math.toRadians(rotation.toDouble())
-
-            val movingCenter = Offset(
-                x = center.x +
-                    cos(radians).toFloat() *
-                    radius * 0.22f,
-
-                y = center.y +
-                    sin(radians).toFloat() *
-                    radius * 0.22f
-            )
-
-            // Capa exterior oscura
+            // 3. Cuerpo oscuro: luz desplazada arriba a la izquierda y profundidad inferior.
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF2A2150),
-                        Color(0xFF10101C),
-                        Color(0xFF07070D)
-                    ),
-                    center = center,
-                    radius = radius
+                    colors = listOf(Color(0xFF50406B), Color(0xFF17111F), Color(0xFF050407), Color(0xFF010102)),
+                    center = Offset(center.x - radius * .34f, center.y - radius * .39f),
+                    radius = radius * 1.48f,
                 ),
                 radius = radius,
-                center = center
+                center = center,
             )
 
-            // Energía interna
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        AccentCyan.copy(alpha = 0.92f),
-                        AccentBlue.copy(alpha = 0.82f),
-                        AccentPurple.copy(alpha = 0.70f),
-                        AccentMagenta.copy(alpha = 0.34f),
-                        Color.Transparent
+            clipPath(sphereClip) {
+                // 4. Nebulosas internas: tres masas independientes y translúcidas.
+                val blobA = Offset(center.x - radius * (.20f - driftA * .12f), center.y + radius * (.05f + driftB * .10f))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(AccentMagenta.copy(alpha = .38f * energy), AccentPurple.copy(alpha = .17f * energy), Color.Transparent),
+                        blobA,
+                        radius * .82f,
                     ),
-                    center = movingCenter,
-                    radius = radius * 1.25f
-                ),
-                radius = radius * 0.96f,
-                center = center
-            )
-
-            // Núcleo
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        OrbCore.copy(alpha = 0.92f),
-                        AccentCyan.copy(alpha = 0.48f),
-                        Color.Transparent
-                    ),
-                    center = Offset(
-                        center.x - radius * 0.15f,
-                        center.y - radius * 0.18f
-                    ),
-                    radius = radius * 0.72f
-                ),
-                radius = radius * 0.72f,
-                center = center
-            )
-
-            // Reflejo superior
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.32f),
-                        Color.Transparent
-                    ),
-                    center = Offset(
-                        center.x - radius * 0.27f,
-                        center.y - radius * 0.32f
-                    ),
-                    radius = radius * 0.40f
-                ),
-                radius = radius * 0.38f,
-                center = Offset(
-                    center.x - radius * 0.18f,
-                    center.y - radius * 0.22f
+                    radius = radius * (.68f + breath * .04f),
+                    center = blobA,
+                    blendMode = BlendMode.Screen,
                 )
-            )
-        }
 
-        // ─────────────────────────────
-        // Núcleo central de energía
-        // ─────────────────────────────
+                val blobB = Offset(center.x + radius * (.30f + driftB * .11f), center.y - radius * (.18f - driftA * .08f))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFAE8CFF).copy(alpha = .31f * energy), Color(0xFF57309D).copy(alpha = .18f * energy), Color.Transparent),
+                        blobB,
+                        radius * .72f,
+                    ),
+                    radius = radius * .61f,
+                    center = blobB,
+                    blendMode = BlendMode.Screen,
+                )
 
-        Canvas(
-            modifier = Modifier
-                .matchParentSize()
-                .blur(7.dp)
-        ) {
-            val center = Offset(
-                this.size.width / 2f,
-                this.size.height / 2f
-            )
+                val blobC = Offset(center.x + radius * driftA * .16f, center.y + radius * (.38f + driftB * .06f))
+                drawOval(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFF7B3EC8).copy(alpha = .25f * energy), Color.Transparent),
+                        blobC,
+                        radius * .7f,
+                    ),
+                    topLeft = Offset(blobC.x - radius * .58f, blobC.y - radius * .24f),
+                    size = Size(radius * 1.16f, radius * .48f),
+                    blendMode = BlendMode.Screen,
+                )
 
-            val coreRadius =
-                this.size.minDimension *
-                when (state) {
-                    CadrIAState.IDLE -> 0.065f
-                    CadrIAState.WAKE_WORD_DETECTED -> 0.095f
-                    CadrIAState.LISTENING -> 0.080f
-                    CadrIAState.THINKING -> 0.072f
-                    CadrIAState.SPEAKING -> 0.085f
+                // 5. Corrientes curvas: no comparten la rotación de las partículas.
+                repeat(3) { index ->
+                    val y = center.y - radius * .28f + index * radius * .27f + driftB * 5.dp.toPx()
+                    val current = Path().apply {
+                        moveTo(center.x - radius * .78f, y)
+                        cubicTo(
+                            center.x - radius * .22f,
+                            y - radius * (.28f - index * .04f) * driftA,
+                            center.x + radius * .28f,
+                            y + radius * (.24f + index * .03f) * driftB,
+                            center.x + radius * .79f,
+                            y - radius * .08f,
+                        )
+                    }
+                    drawPath(
+                        current,
+                        color = Color(0xFFD9CAFF).copy(alpha = (.10f + index * .025f) * energy),
+                        style = Stroke(width = (1.1f + index * .35f).dp.toPx(), cap = StrokeCap.Round),
+                    )
                 }
 
+                // 6. Partículas: pocas, pequeñas y confinadas dentro de la esfera.
+                val radians = Math.toRadians(orbit.toDouble())
+                repeat(7) { index ->
+                    val angle = radians * (if (index % 2 == 0) 1.0 else -0.72) + index * .91
+                    val track = radius * (.25f + (index % 3) * .17f)
+                    val particle = Offset(
+                        center.x + cos(angle).toFloat() * track,
+                        center.y + sin(angle).toFloat() * track * .68f,
+                    )
+                    drawCircle(
+                        color = Color(0xFFE8DDFF).copy(alpha = (.18f + (index % 3) * .08f) * energy),
+                        radius = (1.1f + index % 2).dp.toPx(),
+                        center = particle,
+                    )
+                }
+
+                // 7. Núcleo y sombra interior desplazada.
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFF130C1A).copy(alpha = .35f), Color(0xFF020203).copy(alpha = .91f), Color.Transparent),
+                        center = Offset(center.x + radius * .38f, center.y + radius * .30f),
+                        radius = radius * .72f,
+                    ),
+                    radius = radius * .82f,
+                    center = Offset(center.x + radius * .30f, center.y + radius * .25f),
+                )
+
+                // SPEAKING modula energía concéntrica dentro del volumen, no un equalizer plano.
+                if (state == CadrIAState.SPEAKING) {
+                    repeat(3) { index ->
+                        drawCircle(
+                            color = AccentMagenta.copy(alpha = (.16f - index * .035f) * (1f - breath * .28f)),
+                            radius = radius * (.22f + index * .13f + breath * .035f),
+                            center = Offset(center.x - radius * .08f, center.y + radius * .04f),
+                            style = Stroke((1.2f + index * .35f).dp.toPx()),
+                        )
+                    }
+                }
+            }
+
+            // 8. Cristal: borde casi invisible, arco curvo y brillo especular.
             drawCircle(
-                color = OrbCore.copy(
-                    alpha = 0.80f
+                brush = Brush.sweepGradient(
+                    listOf(Color.Transparent, Color.White.copy(alpha = .18f), Color.Transparent, AccentPurple.copy(alpha = .11f), Color.Transparent),
+                    center,
                 ),
-                radius = coreRadius,
-                center = center
+                radius = radius - .8.dp.toPx(),
+                center = center,
+                style = Stroke(1.15.dp.toPx()),
+            )
+            drawArc(
+                color = Color(0xFFF1E9FF).copy(alpha = .25f),
+                startAngle = 205f,
+                sweepAngle = 71f,
+                useCenter = false,
+                topLeft = sphereRect.topLeft + Offset(radius * .09f, radius * .08f),
+                size = Size(radius * 1.78f, radius * 1.74f),
+                style = Stroke(1.35.dp.toPx(), cap = StrokeCap.Round),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(listOf(Color.White.copy(alpha = .46f), Color.Transparent)),
+                radius = radius * .11f,
+                center = Offset(center.x - radius * .42f, center.y - radius * .48f),
             )
         }
     }

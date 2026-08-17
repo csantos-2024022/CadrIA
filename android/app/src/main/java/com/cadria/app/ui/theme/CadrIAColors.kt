@@ -3,29 +3,29 @@ package com.cadria.app.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-val CadrIABlack = Color(0xFF050509)
-val CadrIABackground = Color(0xFF08080D)
-val CadrIASurface = Color(0xFF101018)
-val CadrIASurfaceElevated = Color(0xFF171720)
+val CadrIABlack = Color(0xFF020203)
+val CadrIABackground = Color(0xFF050507)
+val CadrIASurface = Color(0xFF0C0911)
+val CadrIASurfaceElevated = Color(0xFF15101E)
 
-val AccentBlue = Color(0xFF5271FF)
-val AccentCyan = Color(0xFF68D8FF)
-val AccentViolet = Color(0xFF8456FF)
-val AccentPurple = Color(0xFFA855F7)
-val AccentMagenta = Color(0xFFDA5BFF)
+val AccentBlue = Color(0xFF7057D9)
+val AccentCyan = Color(0xFFC8B9FF)
+val AccentViolet = Color(0xFF8D5CFF)
+val AccentPurple = Color(0xFFA568FF)
+val AccentMagenta = Color(0xFFD899FF)
 
 val OrbCore = Color(0xFFE7E9FF)
 
-val GlassTint = Color(0x12FFFFFF)
-val GlassTintStrong = Color(0x1FFFFFFF)
-val GlassTintSoft = Color(0x0AFFFFFF)
+val GlassTint = Color(0xB30E0A14)
+val GlassTintStrong = Color(0xE6130D1D)
+val GlassTintSoft = Color(0x66120C1B)
 
-val GlassBorder = Color(0x22FFFFFF)
-val GlassBorderStrong = Color(0x38FFFFFF)
+val GlassBorder = Color(0x2ECDBAFF)
+val GlassBorderStrong = Color(0x52D8CAFF)
 
-val TextPrimary = Color(0xFFF7F7FB)
-val TextSecondary = Color(0xFFA7A7B5)
-val TextMuted = Color(0xFF70707E)
+val TextPrimary = Color(0xFFF8F5FA)
+val TextSecondary = Color(0xFFB2AABB)
+val TextMuted = Color(0xFF777080)
 
 val StatusActive = Color(0xFF78E6B4)
 val StatusWarning = Color(0xFFFFC56E)
@@ -33,7 +33,7 @@ val StatusError = Color(0xFFFF7B8B)
 
 val BackgroundGradient = Brush.verticalGradient(
     colors = listOf(
-        Color(0xFF0D0D18),
+        Color(0xFF090611),
         CadrIABackground,
         CadrIABlack
     )

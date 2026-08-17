@@ -39,35 +39,13 @@ import com.cadria.app.network.DeviceAction
 import com.cadria.app.assistant.AssistantTurnProcessor
 import com.cadria.app.state.CadrIAState
 import com.cadria.app.ui.assistant.CadrIAOrb
-import com.cadria.app.ui.glass.GlassButton
-import com.cadria.app.ui.glass.GlassCard
-import com.cadria.app.ui.theme.BackgroundGradient
 import com.cadria.app.ui.theme.CadrIATheme
-import com.cadria.app.ui.theme.GlassBorder
-import com.cadria.app.ui.theme.TextPrimary
-import com.cadria.app.ui.theme.TextSecondary
-import com.cadria.app.ui.theme.AccentCyan
 import com.cadria.app.wakeword.WakeWordForegroundService
 import com.cadria.app.wakeword.InAppWakeWordController
 import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
-import com.cadria.app.ui.assistant.AssistantHeader
-import com.cadria.app.ui.assistant.AssistantStatus
 import com.cadria.app.ui.controls.CadrIAControlSheet
-import androidx.compose.ui.graphics.Color
-import com.cadria.app.ui.chat.ChatInputBar
-import com.cadria.app.ui.glass.GlassPill
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.blur
-import com.cadria.app.ui.theme.AccentPurple
-import com.cadria.app.ui.theme.AccentBlue
-import com.cadria.app.ui.chat.ChatBubble
-import com.cadria.app.ui.chat.ThinkingIndicator
-import androidx.compose.foundation.lazy.rememberLazyListState
+import com.cadria.app.ui.home.CadrIAHomeScreen
 import com.cadria.app.voice.SpeechRecognitionController
 import com.cadria.app.voice.SpeechRecognitionError
 import com.cadria.app.voice.SpeechRecognitionState
@@ -112,7 +90,6 @@ private fun openNotificationAccessSettings(context: Context) {
 @Composable
 fun ChatScreen(incomingIntent: Intent? = null) {
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
-    val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
@@ -128,15 +105,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var pendingPhonePermission by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val hazeState = remember { HazeState() }
-
-    LaunchedEffect(messages.size, isLoading) {
-    if (messages.isNotEmpty()) {
-        listState.animateScrollToItem(
-            index = if (isLoading) messages.size else messages.lastIndex
-        )
-    }
-}
 
     // Estado visual derivado — una sola fuente de verdad para el orbe y
     // futuras animaciones (v0.9.1). No reemplaza la lógica existente,
@@ -474,235 +442,37 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         else backgroundServiceClient.enable()
     }
 
-    // ---------- UI ----------
-    // ---------- UI ----------
-
-// ---------- UI ----------
-
-Box(
-    modifier = Modifier
-        .fillMaxSize()
-        .background(BackgroundGradient)
-        .haze(state = hazeState)
-) {
-
-    // Glow azul
-    Box(
-        modifier = Modifier
-            .size(260.dp)
-            .align(Alignment.TopCenter)
-            .offset(y = 110.dp)
-            .blur(80.dp)
-            .background(
-                color = AccentBlue.copy(alpha = 0.12f),
-                shape = CircleShape
-            )
+    CadrIAHomeScreen(
+        messages = messages,
+        input = input,
+        state = cadriaState,
+        isLoading = isLoading,
+        onInputChange = { input = it },
+        onMicClick = { startManualListening() },
+        onSendClick = { send() },
+        onControlsClick = { showControls = true },
     )
-
-    // Glow violeta
-    Box(
-        modifier = Modifier
-            .size(220.dp)
-            .align(Alignment.TopCenter)
-            .offset(x = 70.dp, y = 150.dp)
-            .blur(90.dp)
-            .background(
-                color = AccentPurple.copy(alpha = 0.10f),
-                shape = CircleShape
-            )
-    )
-
-    // Contenido principal
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-    ) {
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        AssistantHeader(
-            onControlsClick = {
-                showControls = true
-            }
-        )
-
-        Spacer(modifier = Modifier.height(30.dp))
-
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            CadrIAOrb(
-                state = cadriaState,
-                size = 200.dp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            AssistantStatus(
-                state = cadriaState
-            )
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            GlassPill(
-                icon = "✉",
-                text = "Correo",
-                hazeState = hazeState,
-                onClick = {
-                    input = "Consulta mi correo"
-                    send()
-                }
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            GlassPill(
-                icon = "◷",
-                text = "Calendario",
-                hazeState = hazeState,
-                onClick = {
-                    input = "Consulta mi calendario"
-                    send()
-                }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(
-                    top = 4.dp,
-                    bottom = 12.dp
-                )
-            ) {
-            items(messages) { msg ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement =
-                        if (msg.isUser)
-                            Arrangement.End
-                        else
-                            Arrangement.Start
-                ) {
-                    ChatBubble(
-                        text = msg.text,
-                        isUser = msg.isUser,
-                        modifier = Modifier.fillMaxWidth(0.82f)
-                    )
-                }
-            }
-
-            if (isLoading) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        ThinkingIndicator()
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        ChatInputBar(
-            input = input,
-            onInputChange = { input = it },
-            onMicClick = { startManualListening() },
-            onSendClick = { send() },
-            hazeState = hazeState,
-            state = cadriaState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-    }
 
     CadrIAControlSheet(
         visible = showControls,
         onDismiss = { showControls = false },
-
         wakeWordActive = wakeWordActive,
         onWakeWordToggle = { toggleWakeWord() },
-
         backgroundActive = backgroundActive,
         onBackgroundToggle = { toggleBackground() },
-
         voiceEnabled = voiceEnabled,
         onVoiceChange = { voiceEnabled = it },
-
         googleConnected = googleConnected,
         googleError = googleError,
-
         onGoogleClick = { connectGoogle() },
-
-        onNotificationSettingsClick = {
-            openNotificationAccessSettings(context)
-        }
-    )
-}
-
-    // ─────────────────────────────
-    // Panel de controles
-    // ─────────────────────────────
-
-    CadrIAControlSheet(
-        visible = showControls,
-
-        onDismiss = {
+        onEmailClick = {
             showControls = false
+            send("Consulta mi correo")
         },
-
-        wakeWordActive = wakeWordActive,
-
-        onWakeWordToggle = {
-            toggleWakeWord()
+        onCalendarClick = {
+            showControls = false
+            send("Consulta mi calendario")
         },
-
-        backgroundActive = backgroundActive,
-
-        onBackgroundToggle = {
-            toggleBackground()
-        },
-
-        voiceEnabled = voiceEnabled,
-
-        onVoiceChange = {
-            voiceEnabled = it
-        },
-
-        googleConnected = googleConnected,
-
-        googleError = googleError,
-
-        onGoogleClick = {
-            connectGoogle()
-        },
-
-        onNotificationSettingsClick = {
-            openNotificationAccessSettings(context)
-        }
+        onNotificationSettingsClick = { openNotificationAccessSettings(context) },
     )
 }
