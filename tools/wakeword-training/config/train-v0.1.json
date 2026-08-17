@@ -1,4 +1,6 @@
 {
+  "model_name": "cadria_v0.1",
+  "workspace_version": "v0.1",
   "seed": 20260817,
   "sample_rate": 16000,
   "clip_samples": 32000,
@@ -35,4 +37,3 @@
     "cómo estás", "abre WhatsApp", "tengo una llamada", "envía un mensaje", "nos vemos mañana"
   ]
 }
-

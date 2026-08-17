@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import argparse
 import inspect
 import json
 import math
@@ -70,8 +71,8 @@ def download(url: str, destination: Path) -> None:
     partial.replace(destination)
 
 
-def read_config() -> dict[str, Any]:
-    with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+def read_config(config_path: Path = CONFIG_PATH) -> dict[str, Any]:
+    with config_path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
 
 
@@ -163,6 +164,11 @@ def room_impulse(rng: np.random.Generator, sample_rate: int) -> np.ndarray:
 
 def augment(audio: np.ndarray, rng: np.random.Generator, sample_rate: int, variant: int) -> np.ndarray:
     signal = audio.astype(np.float32)
+    if variant > 0 and rng.random() < 0.45:
+        # Small resampling changes pitch and speaking rate together. The narrow
+        # range adds vocal-tone variation without making the word unintelligible.
+        factor = rng.uniform(0.92, 1.08)
+        signal = scipy.signal.resample(signal, max(1, int(len(signal) / factor)))
     if variant > 0 and rng.random() < 0.65:
         signal = scipy.signal.fftconvolve(signal, room_impulse(rng, sample_rate), mode="full")[: len(signal)]
     if variant > 0 and rng.random() < 0.55:
@@ -230,10 +236,18 @@ def create_dataset(config: dict[str, Any], voices: dict[str, PiperVoice]) -> lis
                 manifest.append({"path": str(path), "label": 1, "split": split, "group": "Cádria", "base_id": base_id})
 
     profiles = config["voice_profiles"]
-    phrases = config["negative_phrases"]
-    for index in range(config["negative_speech_base_count"]):
+    if "negative_phrase_counts" in config:
+        negative_jobs = [
+            phrase["text"]
+            for phrase in config["negative_phrase_counts"]
+            for _ in range(phrase["count"])
+        ]
+        rng.shuffle(negative_jobs)
+    else:
+        phrases = config["negative_phrases"]
+        negative_jobs = [phrases[index % len(phrases)] for index in range(config["negative_speech_base_count"])]
+    for index, phrase in enumerate(negative_jobs):
         profile = profiles[index % len(profiles)]
-        phrase = phrases[index % len(phrases)]
         voice = voices[profile_model_name(profile)]
         base_id = f"negative-{index:04d}"
         split = split_for(base_id, config["validation_fraction"])
@@ -295,7 +309,7 @@ def extract(config: dict[str, Any], manifest: list[dict[str, Any]]) -> tuple[dic
         feature_array = extractor.embed_clips(np.stack(clips), batch_size=32, ncpu=2).astype(np.float32)
         if feature_array.shape[1:] != (16, 96):
             raise RuntimeError(f"Feature contract violation: {feature_array.shape}")
-        np.save(OUTPUT / f"cadria_v0.1_{split}_features.npy", feature_array)
+        np.save(OUTPUT / f"{config['model_name']}_{split}_features.npy", feature_array)
         arrays[split] = feature_array
         records[split] = selected
     return arrays, records
@@ -341,7 +355,7 @@ def train(config: dict[str, Any], arrays: dict[str, np.ndarray], records: dict[s
     stale = 0
     initial_loss = None
     final_loss = None
-    checkpoint = CHECKPOINTS / "cadria_v0.1_best.pt"
+    checkpoint = CHECKPOINTS / f"{config['model_name']}_best.pt"
     half = config["batch_size"] // 2
 
     for step in range(1, config["max_steps"] + 1):
@@ -391,9 +405,8 @@ def distribution(scores: np.ndarray) -> dict[str, float]:
     }.items()}
 
 
-def evaluate(model: WakeWordDnn, config: dict[str, Any], features: np.ndarray, records: list[dict[str, Any]]) -> dict[str, Any]:
+def evaluate_scores(scores: np.ndarray, config: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
     labels = np.array([item["label"] for item in records])
-    scores = predict(model, features)
     metrics = []
     for threshold in config["thresholds"]:
         predictions = scores >= threshold
@@ -424,8 +437,24 @@ def evaluate(model: WakeWordDnn, config: dict[str, Any], features: np.ndarray, r
     }
 
 
+def evaluate(model: WakeWordDnn, config: dict[str, Any], features: np.ndarray, records: list[dict[str, Any]]) -> dict[str, Any]:
+    return evaluate_scores(predict(model, features), config, records)
+
+
+def evaluate_onnx(path: Path, config: dict[str, Any], features: np.ndarray, records: list[dict[str, Any]]) -> dict[str, Any]:
+    if not path.is_file():
+        raise RuntimeError(f"Baseline ONNX is missing: {path}")
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    input_name = session.get_inputs()[0].name
+    scores = np.array([
+        session.run(None, {input_name: row[None].astype(np.float32)})[0][0, 0]
+        for row in features
+    ])
+    return evaluate_scores(scores, config, records)
+
+
 def export_and_validate(model: WakeWordDnn, config: dict[str, Any], validation_features: np.ndarray) -> dict[str, Any]:
-    path = OUTPUT / "cadria_v0.1.onnx"
+    path = OUTPUT / f"{config['model_name']}.onnx"
     model.eval()
     torch.onnx.export(model, torch.zeros((1, 16, 96), dtype=torch.float32), path, input_names=["input"], output_names=["score"], opset_version=config["onnx_opset"])
     graph = onnx.load(path)
@@ -456,7 +485,18 @@ def directory_size(path: Path) -> int:
 
 
 def main() -> int:
-    config = read_config()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", default=str(CONFIG_PATH))
+    args = parser.parse_args()
+    config_path = Path(args.config)
+    if not config_path.is_absolute():
+        config_path = ROOT / config_path
+    config = read_config(config_path)
+    global CACHE, DATA, CHECKPOINTS
+    workspace_version = config["workspace_version"]
+    CACHE = ROOT / "cache" / workspace_version
+    DATA = ROOT / "data" / workspace_version
+    CHECKPOINTS = ROOT / "checkpoints" / workspace_version
     random.seed(config["seed"])
     np.random.seed(config["seed"])
     torch.manual_seed(config["seed"])
@@ -476,7 +516,7 @@ def main() -> int:
             "negative": sum(item["label"] == 0 for item in manifest),
             "train": sum(item["split"] == "train" for item in manifest),
             "validation": sum(item["split"] == "validation" for item in manifest),
-            "augmentations": ["speed/Piper length scale", "gain", "temporal placement/silence", "additive noise/SNR 11-32 dB", "synthetic room impulse/reverberation", "low-pass/distance simulation"],
+            "augmentations": ["speed/Piper length scale", "resampling pitch/rate ±8%", "gain", "temporal placement/silence", "additive noise/SNR 11-32 dB", "synthetic room impulse/reverberation", "low-pass/distance simulation"],
         }
 
         stage = time.perf_counter()
@@ -493,18 +533,28 @@ def main() -> int:
         evaluation = evaluate(model, config, arrays["validation"], records["validation"])
         scores = evaluation.pop("scores")
         summary["evaluation"] = evaluation
+        baseline_name = config.get("baseline_model")
+        if baseline_name:
+            baseline = evaluate_onnx(OUTPUT / baseline_name, config, arrays["validation"], records["validation"])
+            baseline.pop("scores")
+            summary["comparison_on_v0.2_validation"] = {
+                "baseline_model": baseline_name,
+                "baseline": baseline,
+                "candidate_model": f"{config['model_name']}.onnx",
+                "candidate": evaluation,
+            }
         summary["onnx"] = export_and_validate(model, config, arrays["validation"])
         summary["timings_seconds"]["evaluation_and_onnx"] = timer(stage)
-        np.save(OUTPUT / "cadria_v0.1_validation_scores.npy", scores)
+        np.save(OUTPUT / f"{config['model_name']}_validation_scores.npy", scores)
         summary["success"] = True
     finally:
         summary["timings_seconds"]["total"] = timer(overall)
         summary["peak_rss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         summary["disk_bytes"] = {"cache": directory_size(CACHE), "dataset": directory_size(DATA), "output": directory_size(OUTPUT), "checkpoints": directory_size(CHECKPOINTS)}
-        report = REPORTS / "cadria-v0.1-summary.json"
+        report = REPORTS / f"{config['model_name']}-summary.json"
         with report.open("w", encoding="utf-8") as handle:
             json.dump(summary, handle, ensure_ascii=False, indent=2)
-        print("\n=== CADRIA V0.1 SUMMARY ===")
+        print(f"\n=== {config['model_name'].upper()} SUMMARY ===")
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         print(f"Report: {report}")
     return 0 if summary["success"] else 1

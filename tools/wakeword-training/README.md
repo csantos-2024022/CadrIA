@@ -58,3 +58,13 @@ This CPU pipeline creates a reproducible synthetic train/validation split,
 controlled acoustic augmentations, threshold metrics, PyTorch/ONNX parity
 checks, and `output/cadria_v0.1.onnx`. All datasets and generated artifacts
 remain ignored. The model is not copied into Android automatically.
+
+For the hard-negative-focused v0.2 experiment, keep `cadria_v0.1.onnx` in the
+ignored output directory and run:
+
+```powershell
+.\tools\wakeword-training\train-cadria-v0.2.ps1
+```
+
+The resulting report evaluates both versions on the exact same v0.2 validation
+features. This comparison is synthetic and does not replace physical scoring.
