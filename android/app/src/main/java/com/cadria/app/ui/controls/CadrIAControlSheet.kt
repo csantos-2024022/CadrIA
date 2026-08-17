@@ -56,7 +56,6 @@ fun CadrIAControlSheet(
     onEmailClick: () -> Unit,
     onCalendarClick: () -> Unit,
     onNotificationSettingsClick: () -> Unit,
-    onWakeWordLabClick: () -> Unit,
 ) {
     if (!visible) return
 
@@ -90,7 +89,7 @@ fun CadrIAControlSheet(
                 Spacer(Modifier.height(22.dp))
 
                 ControlGroup("GENERAL") {
-                    ToggleRow("✦", "Hey Jarvis", "Activación por wake word", wakeWordActive, onWakeWordToggle)
+                    ToggleRow("✦", "CadrIA", "Activación por wake word", wakeWordActive, onWakeWordToggle)
                     ToggleRow("◉", "Segundo plano", "Escuchar mientras usas otras apps", backgroundActive, onBackgroundToggle)
                     ToggleRow("◖", "Respuestas por voz", "Reproducir respuestas con TTS", voiceEnabled) { onVoiceChange(!voiceEnabled) }
                 }
@@ -106,7 +105,6 @@ fun CadrIAControlSheet(
 
                 Spacer(Modifier.height(15.dp))
                 ControlGroup("SISTEMA") {
-                    ActionRow("◉", "Wake Word Lab", "CadrIA v0.2 en modo sombra", "›", onWakeWordLabClick)
                     InfoRow("CadrIA", "Asistente conectado", "ACTIVA")
                 }
                 Spacer(Modifier.height(16.dp))

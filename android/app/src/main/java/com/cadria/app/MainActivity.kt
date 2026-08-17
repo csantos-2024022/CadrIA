@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,11 +44,9 @@ import com.cadria.app.ui.theme.CadrIATheme
 import com.cadria.app.wakeword.WakeWordForegroundService
 import com.cadria.app.wakeword.InAppWakeWordController
 import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
-import com.cadria.app.wakeword.WakeWordLabController
 import kotlinx.coroutines.launch
 import com.cadria.app.ui.controls.CadrIAControlSheet
 import com.cadria.app.ui.home.CadrIAHomeScreen
-import com.cadria.app.ui.wakeword.WakeWordLabScreen
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
 import com.cadria.app.messaging.whatsapp.NewWhatsAppMessageController
@@ -65,8 +64,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class ChatMessage(val text: String, val isUser: Boolean)
 
@@ -111,7 +108,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var googleConnected by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
     var showControls by remember { mutableStateOf(false) }
-    var wakeWordLabActive by remember { mutableStateOf(false) }
     var pendingPhoneAction by remember { mutableStateOf<DeviceAction?>(null) }
     var pendingPhonePermission by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -282,13 +278,12 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     val backgroundActive = backgroundServiceStatus.modeEnabled
     val wakeWordController = remember(context) {
         InAppWakeWordController(context) {
+            Log.i("CadrIA_WAKE_WORD", "Wake word detected: CADRIA")
             voiceScope.launch {
                 coordinatorRef.value?.requestSpeech(VoiceActivationSource.WAKE_WORD)
             }
         }
     }
-    val wakeWordLabController = remember(context) { WakeWordLabController(context) }
-    val wakeWordLabState by wakeWordLabController.state.collectAsState()
     val voiceCoordinator = remember(speechController, wakeWordController) {
         VoiceSessionCoordinator(
             scope = voiceScope,
@@ -304,17 +299,12 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentWakeWordLabActive = rememberUpdatedState(wakeWordLabActive)
-    DisposableEffect(lifecycleOwner, speechController, voiceCoordinator, wakeWordLabController) {
+    DisposableEffect(lifecycleOwner, speechController, voiceCoordinator) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> activityVisible = true
                 Lifecycle.Event.ON_STOP -> {
                     activityVisible = false
-                    if (currentWakeWordLabActive.value) {
-                        wakeWordLabActive = false
-                        voiceScope.launch { wakeWordLabController.stopAndRelease() }
-                    }
                     if (activityWhatsAppTurn) {
                         activityWhatsAppTurn = false
                         ttsController.stop()
@@ -338,11 +328,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             backgroundServiceClient.unbind()
-            voiceScope.launch {
-                wakeWordLabController.destroy()
-                voiceCoordinator.destroy().join()
-                voiceScope.cancel()
-            }
+            voiceCoordinator.destroy().invokeOnCompletion { voiceScope.cancel() }
             speechController.destroy()
         }
     }
@@ -351,9 +337,9 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         if (activityVisible) backgroundServiceClient.setActivityVisible(true)
     }
 
-    LaunchedEffect(wakeWordActive, wakeWordLabActive, activityVisible, isSpeaking, backgroundServiceStatus) {
+    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundServiceStatus) {
         voiceCoordinator.updateConditions(
-            wakeWordEnabled = wakeWordActive && !wakeWordLabActive,
+            wakeWordEnabled = wakeWordActive,
             activityVisible = activityVisible,
             ttsSpeaking = isSpeaking,
             backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
@@ -530,83 +516,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         else backgroundServiceClient.enable()
     }
 
-    fun enterWakeWordLab() {
-        showControls = false
-        scope.launch {
-            ttsController.stop()
-            voiceCoordinator.updateConditions(
-                wakeWordEnabled = false,
-                activityVisible = activityVisible,
-                ttsSpeaking = false,
-                backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
-            ).join()
-            voiceCoordinator.cancelActiveSession().join()
-            if (backgroundServiceStatus.ownsMicrophone) {
-                backgroundServiceClient.setActivityVisible(true)
-                val released = withTimeoutOrNull(5_000L) {
-                    backgroundServiceClient.status.first { !it.ownsMicrophone }
-                } != null
-                if (!released) {
-                    messages = messages + ChatMessage("El micrófono sigue ocupado; no inicié Wake Word Lab.", isUser = false)
-                    voiceCoordinator.updateConditions(
-                        wakeWordEnabled = wakeWordActive,
-                        activityVisible = activityVisible,
-                        ttsSpeaking = isSpeaking,
-                        backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
-                    )
-                    return@launch
-                }
-            }
-            runCatching { wakeWordLabController.start() }
-                .onSuccess { wakeWordLabActive = true }
-                .onFailure {
-                    messages = messages + ChatMessage("No pude iniciar Wake Word Lab.", isUser = false)
-                    voiceCoordinator.updateConditions(
-                        wakeWordEnabled = wakeWordActive,
-                        activityVisible = activityVisible,
-                        ttsSpeaking = isSpeaking,
-                        backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
-                    )
-                }
-        }
-    }
-
-    fun exitWakeWordLab() {
-        scope.launch {
-            wakeWordLabController.stopAndRelease()
-            wakeWordLabActive = false
-            voiceCoordinator.updateConditions(
-                wakeWordEnabled = wakeWordActive,
-                activityVisible = activityVisible,
-                ttsSpeaking = isSpeaking,
-                backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
-            ).join()
-        }
-    }
-
-    val wakeWordLabPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) enterWakeWordLab()
-        else messages = messages + ChatMessage("CadrIA necesita permiso de micrófono para el laboratorio.", isUser = false)
-    }
-
-    fun requestWakeWordLab() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            enterWakeWordLab()
-        } else {
-            wakeWordLabPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    if (wakeWordLabActive) {
-        WakeWordLabScreen(
-            state = wakeWordLabState,
-            onLabelSelected = wakeWordLabController::selectLabel,
-            onNewAttempt = wakeWordLabController::newAttempt,
-            onExit = { exitWakeWordLab() },
-        )
-    } else {
     CadrIAHomeScreen(
         messages = messages,
         input = input,
@@ -639,7 +548,5 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             send("Consulta mi calendario")
         },
         onNotificationSettingsClick = { openNotificationAccessSettings(context) },
-        onWakeWordLabClick = { requestWakeWordLab() },
     )
-    }
 }

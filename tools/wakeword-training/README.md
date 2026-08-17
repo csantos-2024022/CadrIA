@@ -1,7 +1,8 @@
 # CadrIA custom wake word training smoke test
 
-This directory is an isolated, CPU-only feasibility test. It does **not** modify
-the production `Hey Jarvis` model or copy generated models into Android.
+This directory contains the isolated, CPU-only and reproducible training
+pipeline for CadrIA's custom wake word. Generated models are not copied into
+Android automatically.
 
 ## Run
 
@@ -68,3 +69,14 @@ ignored output directory and run:
 
 The resulting report evaluates both versions on the exact same v0.2 validation
 features. This comparison is synthetic and does not replace physical scoring.
+
+## Approved production model
+
+`cadria_v0.2.onnx` is the model currently approved for Android production. It
+was validated physically on the target Honor device before replacing the former
+Hey Jarvis wake word. Production uses threshold `0.50`.
+
+For a future v0.3, add a versioned configuration and launcher based on the v0.2
+files. Keep generated audio, datasets, features, reports, caches, checkpoints,
+and candidate ONNX files in their existing ignored directories until a model
+has completed synthetic and physical validation.

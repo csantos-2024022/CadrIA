@@ -153,8 +153,8 @@ class WakeWordForegroundService : Service() {
 
     private suspend fun handleDetection() {
         if (_status.value.state != BackgroundWakeWordState.LISTENING) return
-        Log.i(LOG_TAG, "Hey Jarvis detectado en segundo plano")
-        updateNotification("Hey Jarvis detectado", "Liberando micrófono…")
+        Log.i(LOG_TAG, "Wake word detected: CADRIA")
+        updateNotification("CadrIA detectó la activación", "Liberando micrófono…")
         _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.RELEASING)
         releaseWakeWord()
         Log.i(LOG_TAG, "Wake word y AudioRecord liberados")
@@ -176,7 +176,7 @@ class WakeWordForegroundService : Service() {
             controller.start()
             _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.LISTENING)
             Log.i(LOG_TAG, "Wake word restaurado y escuchando")
-            updateNotification("CadrIA está escuchando", "Di \"Hey Jarvis\" para activarla")
+            updateNotification("CadrIA está escuchando", "Di \"CadrIA\" para activarla")
         } catch (error: Throwable) {
             Log.e(LOG_TAG, "No se pudo iniciar el wake word", error)
             releaseWakeWord()
@@ -428,7 +428,7 @@ class WakeWordForegroundService : Service() {
             ALERT_CHANNEL_ID,
             "CadrIA - Activación detectada",
             NotificationManager.IMPORTANCE_HIGH,
-        ).apply { description = "Avisa cuando Hey Jarvis fue detectado" }
+        ).apply { description = "Avisa cuando CadrIA fue detectada" }
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(channel)
             createNotificationChannel(alertChannel)

@@ -39,14 +39,15 @@ class InAppWakeWordController(
 
             val ownedEngineJob = SupervisorJob()
             val ownedEngineScope = CoroutineScope(ownedEngineJob + Dispatchers.Default)
+            val activationGate = WakeWordActivationGate()
             val newEngine = WakeWordEngine(
                 context = appContext,
                 models = listOf(
                     WakeWordModel(
-                        "Hey Jarvis",
-                        "hey_jarvis_v0.1.onnx",
-                        threshold = 0.5f,
-                    )
+                        WakeWordModelConfig.NAME,
+                        WakeWordModelConfig.ASSET,
+                        threshold = WakeWordModelConfig.THRESHOLD,
+                    ),
                 ),
                 detectionMode = DetectionMode.SINGLE_BEST,
                 scope = ownedEngineScope,
@@ -55,7 +56,9 @@ class InAppWakeWordController(
             engineJob = ownedEngineJob
             engine = newEngine
             detectionJob = lifecycleScope.launch {
-                newEngine.detections.collect { onDetected() }
+                newEngine.detections.collect { detection ->
+                    if (activationGate.accept(detection.timestamp)) onDetected()
+                }
             }
 
             try {
