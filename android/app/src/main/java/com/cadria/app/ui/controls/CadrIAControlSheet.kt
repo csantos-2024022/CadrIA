@@ -56,6 +56,7 @@ fun CadrIAControlSheet(
     onEmailClick: () -> Unit,
     onCalendarClick: () -> Unit,
     onNotificationSettingsClick: () -> Unit,
+    onWakeWordLabClick: () -> Unit,
 ) {
     if (!visible) return
 
@@ -105,6 +106,7 @@ fun CadrIAControlSheet(
 
                 Spacer(Modifier.height(15.dp))
                 ControlGroup("SISTEMA") {
+                    ActionRow("◉", "Wake Word Lab", "CadrIA v0.2 en modo sombra", "›", onWakeWordLabClick)
                     InfoRow("CadrIA", "Asistente conectado", "ACTIVA")
                 }
                 Spacer(Modifier.height(16.dp))
