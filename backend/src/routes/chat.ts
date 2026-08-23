@@ -23,6 +23,8 @@ export async function chatRoutes(app: FastifyInstance, provider: AIProvider) {
       return {
         reply: result.reply,
         action: result.action,
+        awaitingFollowUp: result.awaitingFollowUp ?? false,
+        sources: result.sources,
       };
     } catch (err) {
   request.log.error(err);

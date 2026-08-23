@@ -2,6 +2,18 @@ import type { AIProvider, AIMessage } from "../ai/providers/AIProvider.js";
 import { toolDefinitions, executeTool } from "../tools/registry.js";
 import { tryLocalRoute } from "./localRouter.js";
 import { semanticActionTool, validateSemanticAction } from "./semanticAction.js";
+import { YouTubeMusicResolver, type YouTubeResolver } from "../media/youtube/YouTubeMusicResolver.js";
+import { MusicClarificationContext } from "../media/youtube/MusicClarificationContext.js";
+import { MemoryService } from "../memory/MemoryService.js";
+import type { MemoryRetriever } from "../memory/MemoryRetriever.js";
+import { DeterministicMemoryRetriever } from "../memory/DeterministicMemoryRetriever.js";
+import { formatMemoryContext } from "../memory/MemoryContextFormatter.js";
+import { MemorySuggestionEngine } from "../memory/MemorySuggestionEngine.js";
+import { MemoryInteractionContext } from "../memory/MemoryInteractionContext.js";
+import { isExplicitWebSearch, routeWebSearch } from "../web/WebSearchRouter.js";
+import { WebSearchService, type WebSearchCapability } from "../web/WebSearchService.js";
+import { formatWebContext } from "../web/WebSearchContextFormatter.js";
+import type { WebSearchDecision, WebSource } from "../web/WebSearchModels.js";
 
 const SYSTEM_PROMPT = `Eres CadrIA, un asistente personal para Android.
 Respondes de forma breve, clara y natural, como en una conversación hablada.
@@ -10,7 +22,11 @@ que una Tool podría darte con certeza (hora, batería, notificaciones, etc).
 El router local ya se ejecutó. Usa proposeDeviceAction solo si hay una intención
 Android permitida y parámetros explícitos. No elijas contactos ambiguos ni
 inventes destinatarios. Para conversación normal o frases ambiguas usa UNKNOWN
-y responde de forma conversacional después del resultado de la Tool.`;
+y responde de forma conversacional después del resultado de la Tool.
+Puedes proponer WEB_SEARCH solo cuando una pregunta no detectada localmente
+necesite información actual; incluye únicamente una consulta mínima y pública.
+Prioridad de información: petición actual, datos actuales de Tools/APIs,
+contexto vigente, recuerdos relevantes y finalmente conocimiento general.`;
 
 /**
  * Límite de rondas de Tool Calling en un mismo turno. Es una salvaguarda:
@@ -29,6 +45,8 @@ const MAX_TOOL_ROUNDS = 5;
 
 export type AgentResult = {
   reply: string;
+  sources?: WebSource[];
+  awaitingFollowUp?: boolean;
   action?: {
     type: string;
     target?: string;
@@ -40,14 +58,72 @@ export type AgentResult = {
     dayOffset?: number;
     durationSeconds?: number;
     label?: string;
+    videoId?: string;
+    text?: string;
+    triggerAt?: string;
   };
 };
+
+let defaultYouTubeResolver: YouTubeResolver | undefined;
+let defaultMemoryService: MemoryService | undefined;
+let defaultWebSearchService: WebSearchService | undefined;
+const musicContexts = new WeakMap<YouTubeResolver, MusicClarificationContext>();
+const memoryInteractions = new WeakMap<MemoryService, {
+  suggestions: MemorySuggestionEngine;
+  context: MemoryInteractionContext;
+}>();
 
 
 export async function runAgent(
   provider: AIProvider,
-  userMessage: string
+  userMessage: string,
+  dependencies: {
+    youtubeResolver?: YouTubeResolver;
+    musicContext?: MusicClarificationContext;
+    memoryService?: MemoryService;
+    memoryRetriever?: MemoryRetriever;
+    memorySuggestionEngine?: MemorySuggestionEngine;
+    memoryInteractionContext?: MemoryInteractionContext;
+    webSearchService?: WebSearchCapability;
+  } = {},
 ): Promise<AgentResult> {
+  const memoryService = dependencies.memoryService ?? (defaultMemoryService ??= new MemoryService());
+  let interaction = memoryInteractions.get(memoryService);
+  const suggestionEngine = dependencies.memorySuggestionEngine ?? interaction?.suggestions ??
+    new MemorySuggestionEngine(memoryService);
+  const memoryInteractionContext = dependencies.memoryInteractionContext ?? interaction?.context ??
+    new MemoryInteractionContext(memoryService, suggestionEngine);
+  if (!interaction) {
+    interaction = { suggestions: suggestionEngine, context: memoryInteractionContext };
+    memoryInteractions.set(memoryService, interaction);
+  }
+  const pendingMemoryInteraction = await memoryInteractionContext.handle(userMessage);
+  if (pendingMemoryInteraction) return pendingMemoryInteraction;
+  const memoryResult = await memoryService.route(userMessage);
+  if (memoryResult.handled) {
+    const reply = memoryResult.reply ?? "No pude procesar ese recuerdo.";
+    return memoryResult.confirmation?.type === "DELETE_ALL"
+      ? memoryInteractionContext.beginDeleteAll(reply)
+      : { reply };
+  }
+
+  const resolver = dependencies.youtubeResolver ??
+    (defaultYouTubeResolver ??= new YouTubeMusicResolver());
+  let musicContext = dependencies.musicContext ?? musicContexts.get(resolver);
+  if (!musicContext) {
+    musicContext = new MusicClarificationContext(resolver);
+    musicContexts.set(resolver, musicContext);
+  }
+  const clarification = musicContext.handle(userMessage);
+  if (clarification) return clarification;
+  // Las búsquedas web explícitas deben preceder al router multimedia, cuyo
+  // vocabulario también incluye "busca". Las inferidas siguen detrás de las
+  // funciones locales para que hora, batería, etc. nunca usen Internet.
+  const explicitWebDecision = isExplicitWebSearch(userMessage) ? routeWebSearch(userMessage) : null;
+  if (explicitWebDecision) {
+    if (explicitWebDecision.needsLocation) return { reply: "¿En qué ciudad o zona quieres que busque?" };
+    return performWebSearch(provider, explicitWebDecision, dependencies.webSearchService);
+  }
   // ─────────────────────────────────────────────
   // 1. Intentar resolver localmente
   // ─────────────────────────────────────────────
@@ -55,22 +131,56 @@ export async function runAgent(
   const localResult = await tryLocalRoute(userMessage);
 
 if (localResult.handled && localResult.reply) {
+  const action = localResult.action;
+  if (action?.type === "MEDIA_SEARCH_AND_PLAY" && action.query) {
+    const resolution = await resolver.resolve(action.query);
+    if (resolution.status === "RESOLVED") {
+      return {
+        reply: `Abriendo ${action.query} en YouTube Music.`,
+        action: { ...action, videoId: resolution.videoId },
+      };
+    }
+    if (resolution.status === "NEEDS_CONFIRMATION") {
+      return musicContext.begin(resolution.query, resolution.candidates);
+    }
+  }
   return {
     reply: localResult.reply,
-    action: localResult.action,
+    action,
   };
 }
+
+  const webDecision = routeWebSearch(userMessage);
+  if (webDecision) {
+    if (webDecision.needsLocation) return { reply: "¿En qué ciudad o zona quieres que busque?" };
+    return performWebSearch(provider, webDecision, dependencies.webSearchService);
+  }
+
+  const suggestion = dependencies.memorySuggestionEngine || process.env.DATABASE_URL
+    ? await suggestionEngine.suggest(userMessage).catch(() => null)
+    : null;
+  if (suggestion) return memoryInteractionContext.beginSuggestion(suggestion.draft, suggestion.prompt);
 
   // ─────────────────────────────────────────────
   // 2. Si no es un comando local, usar IA
   // ─────────────────────────────────────────────
+
+  const memoryRetriever = dependencies.memoryRetriever ??
+    (process.env.DATABASE_URL ? new DeterministicMemoryRetriever(memoryService) : undefined);
+  const relevantMemories = memoryRetriever
+    ? await memoryRetriever.retrieve(userMessage, 5).catch(() => {
+      console.debug("memory retrieval", { attempted: true, candidates: 0, selected: 0, durationMs: 0, failed: true });
+      return [];
+    })
+    : [];
+  const memoryContext = formatMemoryContext(relevantMemories);
 
   const messages: AIMessage[] = [{ role: "user", content: userMessage }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await provider.complete({
       messages,
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: SYSTEM_PROMPT + memoryContext,
       tools: [semanticActionTool, ...toolDefinitions],
     });
 
@@ -81,6 +191,9 @@ return {
 
     for (const call of response.toolCalls) {
       const proposed = validateSemanticAction(call);
+      if (proposed?.action?.type === "WEB_SEARCH" && proposed.action.query) {
+        return performWebSearch(provider, { query: proposed.action.query, topic: "GENERAL" }, dependencies.webSearchService);
+      }
       if (proposed) return proposed;
     }
 
@@ -125,3 +238,27 @@ return {
   reply:
     "No pude completar la solicitud tras varios intentos con herramientas. Intenta reformular tu pregunta.",
 };}
+
+async function performWebSearch(
+  provider: AIProvider,
+  decision: WebSearchDecision,
+  injected?: WebSearchCapability,
+): Promise<AgentResult> {
+  const service = injected ?? (defaultWebSearchService ??= new WebSearchService());
+  try {
+    const response = await service.search({ query: decision.query, topic: decision.topic, maxResults: 5 });
+    if (!response.results.length) return { reply: "No encontré fuentes suficientes para responder con seguridad." };
+    const context = formatWebContext(response);
+    const synthesis = await provider.complete({
+      messages: [{ role: "user", content: decision.query }],
+      systemPrompt: SYSTEM_PROMPT + context.prompt,
+      tools: [],
+    });
+    return {
+      reply: synthesis.text?.trim() || "Encontré fuentes, pero no pude resumirlas en este momento.",
+      sources: context.sources,
+    };
+  } catch {
+    return { reply: "No pude consultar Internet en este momento. Intenta de nuevo más tarde." };
+  }
+}

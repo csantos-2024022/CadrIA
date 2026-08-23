@@ -4,7 +4,10 @@ import type { AgentResult } from "./agent.js";
 const ALLOWED_INTENTS = [
   "TORCH_ON", "TORCH_OFF", "VOLUME_UP", "VOLUME_DOWN", "VOLUME_MUTE", "GET_BATTERY",
   "OPEN_APP", "CALL_CONTACT", "CALL_NUMBER", "SET_TIMER", "SET_ALARM",
-  "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS", "UNKNOWN",
+  "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS",
+  "MEDIA_SEARCH_AND_PLAY", "MEDIA_SEARCH", "MEDIA_PLAY_ARTIST", "MEDIA_PLAY_PLAYLIST", "UNKNOWN",
+  "WEB_SEARCH",
+  "CREATE_REMINDER", "LIST_REMINDERS", "CANCEL_REMINDER",
 ] as const;
 
 export const semanticActionTool: ToolDefinition = {
@@ -17,6 +20,7 @@ export const semanticActionTool: ToolDefinition = {
       target: { type: "string" }, query: { type: "string" }, number: { type: "string" },
       phoneLabel: { type: "string" }, hour: { type: "integer" }, minute: { type: "integer" },
       dayOffset: { type: "integer" }, durationSeconds: { type: "integer" }, label: { type: "string" },
+      text: { type: "string" }, triggerAt: { type: "string" },
     }, required: ["intent"],
   },
 };
@@ -32,10 +36,15 @@ export function validateSemanticAction(call: ToolCallRequest): AgentResult | nul
     type: intent, target: stringValue("target"), query: stringValue("query"), number: stringValue("number"),
     phoneLabel: stringValue("phoneLabel"), hour: intValue("hour"), minute: intValue("minute"),
     dayOffset: intValue("dayOffset"), durationSeconds: intValue("durationSeconds"), label: stringValue("label"),
+    text: stringValue("text"), triggerAt: stringValue("triggerAt"),
   };
   if (intent === "CALL_CONTACT" && !action.query) return null;
   if (intent === "CALL_NUMBER" && !action.number) return null;
   if (intent === "OPEN_APP" && !action.target) return null;
+  if (["MEDIA_SEARCH_AND_PLAY", "MEDIA_SEARCH", "MEDIA_PLAY_ARTIST", "MEDIA_PLAY_PLAYLIST"].includes(intent) && !action.query) return null;
+  if (intent === "WEB_SEARCH" && (!action.query || action.query.length > 200)) return null;
+  if (intent === "CREATE_REMINDER" && (!action.text || action.text.length > 200 || !action.triggerAt || Number.isNaN(Date.parse(action.triggerAt)))) return null;
+  if (intent === "CANCEL_REMINDER" && (!action.query || action.query.length > 200)) return null;
   if (intent === "SET_TIMER" && (!action.durationSeconds || action.durationSeconds < 1 || action.durationSeconds > 86_400)) return null;
   if (intent === "SET_ALARM" && (action.hour == null || action.hour < 0 || action.hour > 23 || action.minute == null || action.minute < 0 || action.minute > 59)) return null;
   return { reply: semanticReply(intent), action };
@@ -49,6 +58,8 @@ function semanticReply(intent: string): string {
     SET_TIMER: "Preparando el temporizador.", SET_ALARM: "Preparando la alarma.", MEDIA_PLAY: "Continuando la música.",
     MEDIA_PAUSE: "Pausando la música.", MEDIA_NEXT: "Cambiando a la siguiente canción.",
     MEDIA_PREVIOUS: "Volviendo a la canción anterior.",
+    MEDIA_SEARCH_AND_PLAY: "Buscando en YouTube Music.", MEDIA_SEARCH: "Buscando en YouTube Music.",
+    MEDIA_PLAY_ARTIST: "Buscando al artista en YouTube Music.", MEDIA_PLAY_PLAYLIST: "Buscando la playlist en YouTube Music.",
   };
   return replies[intent] ?? "Preparando la acción.";
 }

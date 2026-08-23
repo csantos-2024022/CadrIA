@@ -44,8 +44,11 @@ describe("enrutado local de temporizadores", () => {
     expect(result.action).toBeUndefined();
   });
 
-  it("no interpreta una orden normal como temporizador", async () => {
-    expect((await tryLocalRoute("pon música tranquila")).handled).toBe(false);
+  it("no interpreta una orden musical como temporizador", async () => {
+    expect(await tryLocalRoute("pon música tranquila")).toMatchObject({
+      handled: true,
+      action: { type: "MEDIA_SEARCH_AND_PLAY", query: "música tranquila" },
+    });
   });
 
   it("rechaza una duración clara fuera del rango sin usar Gemini", async () => {
