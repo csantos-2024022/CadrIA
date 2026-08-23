@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.cadria.app.ui.glass.GlassSurface
 import com.cadria.app.ui.theme.AccentPurple
-import com.cadria.app.ui.theme.StatusError
 import com.cadria.app.ui.theme.TextMuted
 import com.cadria.app.ui.theme.TextPrimary
 import com.cadria.app.ui.theme.TextSecondary
@@ -50,12 +49,6 @@ fun CadrIAControlSheet(
     onBackgroundToggle: () -> Unit,
     voiceEnabled: Boolean,
     onVoiceChange: (Boolean) -> Unit,
-    googleConnected: Boolean,
-    googleError: String?,
-    onGoogleClick: () -> Unit,
-    onEmailClick: () -> Unit,
-    onCalendarClick: () -> Unit,
-    onNotificationSettingsClick: () -> Unit,
 ) {
     if (!visible) return
 
@@ -84,28 +77,14 @@ fun CadrIAControlSheet(
                         .background(Brush.horizontalGradient(listOf(Color.Transparent, AccentPurple, Color.Transparent)), CircleShape)
                 )
                 Spacer(Modifier.height(19.dp))
-                Text("Centro de control", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-                Text("Configura CadrIA sin salir de la conversación", color = TextSecondary)
+                Text("Controles rápidos", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                Text("Opciones esenciales de voz", color = TextSecondary)
                 Spacer(Modifier.height(22.dp))
 
-                ControlGroup("GENERAL") {
+                ControlGroup("VOZ") {
                     ToggleRow("✦", "CadrIA", "Activación por wake word", wakeWordActive, onWakeWordToggle)
                     ToggleRow("◉", "Segundo plano", "Escuchar mientras usas otras apps", backgroundActive, onBackgroundToggle)
                     ToggleRow("◖", "Respuestas por voz", "Reproducir respuestas con TTS", voiceEnabled) { onVoiceChange(!voiceEnabled) }
-                }
-
-                Spacer(Modifier.height(15.dp))
-                ControlGroup("INTEGRACIONES") {
-                    ActionRow("G", "Google", if (googleConnected) "Cuenta conectada" else "Conectar Gmail y Calendar", if (googleConnected) "✓" else "›", onGoogleClick)
-                    ActionRow("✉", "Correo", "Consultar Gmail", "›", onEmailClick)
-                    ActionRow("◷", "Calendario", "Consultar próximos eventos", "›", onCalendarClick)
-                    ActionRow("●", "Notificaciones", "Acceso del dispositivo", "›", onNotificationSettingsClick)
-                    googleError?.let { Text(it, color = StatusError, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp)) }
-                }
-
-                Spacer(Modifier.height(15.dp))
-                ControlGroup("SISTEMA") {
-                    InfoRow("CadrIA", "Asistente conectado", "ACTIVA")
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -114,7 +93,7 @@ fun CadrIAControlSheet(
 }
 
 @Composable
-private fun ControlGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun ControlGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
     Text(label, color = TextMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 7.dp, bottom = 8.dp))
     Column(
         modifier = Modifier
@@ -126,7 +105,7 @@ private fun ControlGroup(label: String, content: @Composable ColumnScope.() -> U
 }
 
 @Composable
-private fun ToggleRow(icon: String, title: String, subtitle: String, checked: Boolean, onClick: () -> Unit) {
+internal fun ToggleRow(icon: String, title: String, subtitle: String, checked: Boolean, onClick: () -> Unit) {
     ControlRow(icon, title, subtitle, onClick) {
         Switch(
             checked = checked,
@@ -143,7 +122,7 @@ private fun ToggleRow(icon: String, title: String, subtitle: String, checked: Bo
 }
 
 @Composable
-private fun ActionRow(icon: String, title: String, subtitle: String, action: String, onClick: () -> Unit) {
+internal fun ActionRow(icon: String, title: String, subtitle: String, action: String, onClick: () -> Unit) {
     ControlRow(icon, title, subtitle, onClick) {
         Text(action, color = AccentPurple, style = MaterialTheme.typography.titleMedium)
     }

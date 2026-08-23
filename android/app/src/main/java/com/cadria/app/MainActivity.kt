@@ -36,8 +36,11 @@ import com.cadria.app.calls.PendingCallNotification
 import com.cadria.app.device.DeviceActionExecutor
 import com.cadria.app.device.DeviceActionResult
 import com.cadria.app.network.BackendClient
+import com.cadria.app.memory.BackendMemoryGateway
+import com.cadria.app.memory.MemoryManagementController
 import com.cadria.app.network.DeviceAction
 import com.cadria.app.assistant.AssistantTurnProcessor
+import com.cadria.app.assistant.AssistantFollowUpPolicy
 import com.cadria.app.state.CadrIAState
 import com.cadria.app.ui.assistant.CadrIAOrb
 import com.cadria.app.ui.theme.CadrIATheme
@@ -47,6 +50,10 @@ import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
 import kotlinx.coroutines.launch
 import com.cadria.app.ui.controls.CadrIAControlSheet
 import com.cadria.app.ui.home.CadrIAHomeScreen
+import com.cadria.app.ui.features.FunctionsScreen
+import com.cadria.app.ui.memory.MemoryScreen
+import com.cadria.app.ui.navigation.CadrIANavigationHost
+import com.cadria.app.ui.settings.SettingsScreen
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
 import com.cadria.app.messaging.whatsapp.NewWhatsAppMessageController
@@ -125,6 +132,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     }
 
     val assistantTurnProcessor = remember(context) { AssistantTurnProcessor.create(context) }
+    val memoryManagementController = remember { MemoryManagementController(BackendMemoryGateway) }
     val whatsAppLauncher = remember(context) { WhatsAppConversationLauncher(context) }
     val newWhatsAppMessages = remember(context) {
         NewWhatsAppMessageController(AndroidContactRepository(context), whatsAppLauncher::availability)
@@ -137,6 +145,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             ttsController.destroy()
         }
     }
+    val coordinatorRef = remember { mutableStateOf<VoiceSessionCoordinator?>(null) }
 
     fun send(message: String = input, showUserMessage: Boolean = true) {
         val text = message.trim()
@@ -154,7 +163,15 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                         isUser = false
                     )
 
-                    if (voiceEnabled) {
+                    if (AssistantFollowUpPolicy.inForeground(turn.awaitingFollowUp, voiceEnabled, activityVisible)) {
+                        coordinatorRef.value?.holdForFollowUp()?.join()
+                        val spoken = ttsController.speak(turn.reply).isSuccess
+                        if (spoken && activityVisible) {
+                            coordinatorRef.value?.requestFollowUpSpeech()?.join()
+                        } else {
+                            coordinatorRef.value?.finishFollowUp()?.join()
+                        }
+                    } else if (voiceEnabled) {
                         ttsController.speak(turn.reply)
                     }
 
@@ -173,7 +190,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     val partialResultHandler = rememberUpdatedState<(String) -> Unit> { partial ->
         input = partial
     }
-    val coordinatorRef = remember { mutableStateOf<VoiceSessionCoordinator?>(null) }
     var activityWhatsAppTurn by remember { mutableStateOf(false) }
 
     val finalResultHandler = rememberUpdatedState<(String) -> Unit> { finalText ->
@@ -516,15 +532,37 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         else backgroundServiceClient.enable()
     }
 
-    CadrIAHomeScreen(
-        messages = messages,
-        input = input,
-        state = cadriaState,
-        isLoading = isLoading,
-        onInputChange = { input = it },
-        onMicClick = { startManualListening() },
-        onSendClick = { send() },
-        onControlsClick = { showControls = true },
+    CadrIANavigationHost(
+        chat = {
+            CadrIAHomeScreen(
+                messages = messages,
+                input = input,
+                state = cadriaState,
+                isLoading = isLoading,
+                onInputChange = { input = it },
+                onMicClick = { startManualListening() },
+                onSendClick = { send() },
+                onControlsClick = { showControls = true },
+            )
+        },
+        functions = { FunctionsScreen() },
+        memory = { MemoryScreen(memoryManagementController) },
+        settings = {
+            SettingsScreen(
+                wakeWordActive = wakeWordActive,
+                onWakeWordToggle = { toggleWakeWord() },
+                backgroundActive = backgroundActive,
+                onBackgroundToggle = { toggleBackground() },
+                voiceEnabled = voiceEnabled,
+                onVoiceChange = { voiceEnabled = it },
+                googleConnected = googleConnected,
+                googleError = googleError,
+                onGoogleClick = { connectGoogle() },
+                onEmailClick = { send("Consulta mi correo") },
+                onCalendarClick = { send("Consulta mi calendario") },
+                onNotificationSettingsClick = { openNotificationAccessSettings(context) },
+            )
+        },
     )
 
     CadrIAControlSheet(
@@ -536,17 +574,5 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         onBackgroundToggle = { toggleBackground() },
         voiceEnabled = voiceEnabled,
         onVoiceChange = { voiceEnabled = it },
-        googleConnected = googleConnected,
-        googleError = googleError,
-        onGoogleClick = { connectGoogle() },
-        onEmailClick = {
-            showControls = false
-            send("Consulta mi correo")
-        },
-        onCalendarClick = {
-            showControls = false
-            send("Consulta mi calendario")
-        },
-        onNotificationSettingsClick = { openNotificationAccessSettings(context) },
     )
 }
