@@ -3,6 +3,7 @@ import type { AIProvider } from "./ai/providers/AIProvider.js";
 import { chatRoutes } from "./routes/chat.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { oauthRoutes } from "./routes/oauth.js";
+import { memoryRoutes } from "./routes/memory.js";
 
 /**
  * Construye la app de Fastify sin arrancar el servidor (sin abrir puerto).
@@ -35,6 +36,7 @@ export async function buildApp(
   await chatRoutes(app, provider);
     await notificationRoutes(app);
     await oauthRoutes(app);
+    await memoryRoutes(app);
 
   return app;
 }

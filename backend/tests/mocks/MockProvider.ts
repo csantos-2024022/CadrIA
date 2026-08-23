@@ -13,7 +13,7 @@ import type {
 export class MockProvider implements AIProvider {
   readonly name = "mock";
   private responses: AIResponse[];
-  public calls: Array<{ messages: AIMessage[]; tools?: ToolDefinition[] }> = [];
+  public calls: Array<{ messages: AIMessage[]; tools?: ToolDefinition[]; systemPrompt?: string }> = [];
 
   constructor(responses: AIResponse[]) {
     this.responses = responses;
@@ -24,7 +24,7 @@ export class MockProvider implements AIProvider {
     systemPrompt?: string;
     tools?: ToolDefinition[];
   }): Promise<AIResponse> {
-    this.calls.push({ messages: params.messages, tools: params.tools });
+    this.calls.push({ messages: params.messages, tools: params.tools, systemPrompt: params.systemPrompt });
     const next = this.responses.shift();
     if (!next) {
       throw new Error("MockProvider: no hay más respuestas configuradas");

@@ -2,10 +2,16 @@ import "dotenv/config";
 import { buildApp } from "./app.js";
 import { createProvider } from "./ai/router/createProvider.js";
 import { checkDatabaseConnection } from "./database/index.js";
+import { runMigrations } from "./database/migrate.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 
 async function main() {
+  try {
+    await runMigrations();
+  } catch {
+    console.warn("No se pudieron aplicar las migraciones de PostgreSQL.");
+  }
   // El proveedor activo se elige por AI_PROVIDER en .env (gemini | anthropic).
   // Cambiarlo no requiere tocar el agente, las rutas ni las tools.
   const provider = createProvider();
