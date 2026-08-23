@@ -1,6 +1,7 @@
 import { executeTool } from "../tools/registry.js";
 import { routeAlarmOrTimer } from "./alarmRouter.js";
 import { routeMediaControl } from "./mediaRouter.js";
+import { ReminderRouter } from "./reminderRouter.js";
 import { normalizeSpanish } from "./spanishNormalizer.js";
 
 export type LocalRouteResult = {
@@ -17,8 +18,12 @@ export type LocalRouteResult = {
     dayOffset?: number;
     durationSeconds?: number;
     label?: string;
+    text?: string;
+    triggerAt?: string;
   };
 };
+
+const reminderRouter = new ReminderRouter();
 
 /**
  * Intenta resolver comandos simples sin utilizar IA.
@@ -34,6 +39,9 @@ export async function tryLocalRoute(
 
   const callRoute = routeCall(userMessage);
   if (callRoute) return callRoute;
+
+  const reminderRoute = reminderRouter.route(userMessage);
+  if (reminderRoute) return reminderRoute;
 
   const clockRoute = routeAlarmOrTimer(userMessage);
   if (clockRoute) return clockRoute;

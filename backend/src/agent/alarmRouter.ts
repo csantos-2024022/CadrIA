@@ -73,7 +73,7 @@ function routeTimer(message: string): ClockRouteResult | null {
   };
 }
 
-function parseTime(expression: string): { hour: number; minute: number } | null {
+export function parseTime(expression: string): { hour: number; minute: number } | null {
   let value = expression
     .replace(/\b(?:de la )?(manana|tarde|noche)\b/u, " $1 ")
     .replace(/\s+/g, " ")
@@ -105,7 +105,7 @@ function parseTime(expression: string): { hour: number; minute: number } | null 
   return { hour, minute };
 }
 
-function parseDuration(expression: string): number | null {
+export function parseDuration(expression: string): number | null {
   const idiomatic = expression
     .replace(/^media hora$/u, "30 minutos")
     .replace(/^(?:un )?cuarto de hora$/u, "15 minutos")

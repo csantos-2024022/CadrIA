@@ -14,6 +14,8 @@ import com.cadria.app.device.alarm.AlarmController
 import com.cadria.app.device.alarm.ClockExecutionMode
 import com.cadria.app.media.MediaCommand
 import com.cadria.app.media.MediaControllerManager
+import com.cadria.app.media.youtubemusic.YouTubeMusicController
+import com.cadria.app.reminders.ReminderController
 
 
 data class DeviceActionResult(
@@ -46,6 +48,8 @@ object DeviceActionExecutor {
                 else ClockExecutionMode.BACKGROUND_NOTIFICATION,
             )
 
+            "CREATE_REMINDER", "LIST_REMINDERS", "CANCEL_REMINDER" -> ReminderController(context).execute(action)
+
             "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_PLAY_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS" -> {
                 val command = when (action.type) {
                     "MEDIA_PLAY" -> MediaCommand.PLAY
@@ -55,6 +59,11 @@ object DeviceActionExecutor {
                     else -> MediaCommand.PREVIOUS
                 }
                 val result = MediaControllerManager(context).execute(command)
+                DeviceActionResult(result.success, result.message)
+            }
+
+            "MEDIA_SEARCH_AND_PLAY", "MEDIA_SEARCH", "MEDIA_PLAY_ARTIST", "MEDIA_PLAY_PLAYLIST" -> {
+                val result = YouTubeMusicController(context).execute(action, mode)
                 DeviceActionResult(result.success, result.message)
             }
 

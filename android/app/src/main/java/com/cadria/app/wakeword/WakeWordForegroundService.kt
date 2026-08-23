@@ -17,6 +17,7 @@ import com.cadria.app.CrashLogger
 import com.cadria.app.MainActivity
 import com.cadria.app.assistant.AssistantActionStatus
 import com.cadria.app.assistant.AssistantTurnProcessor
+import com.cadria.app.assistant.AssistantFollowUpPolicy
 import com.cadria.app.device.DeviceActionExecutionMode
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
@@ -301,12 +302,14 @@ class WakeWordForegroundService : Service() {
         updateNotification("CadrIA", "Procesando…")
 
         lateinit var turnJob: Job
+        var listenForFollowUp = false
         turnJob = serviceScope.launch(start = CoroutineStart.LAZY) {
             val turnResult = assistantTurnProcessor.process(text)
             if (!isActive || assistantTurnJob !== turnJob) return@launch
 
             val reply = turnResult.fold(
                 onSuccess = { turn ->
+                    listenForFollowUp = turn.awaitingFollowUp
                     if (turn.actionStatus == AssistantActionStatus.BLOCKED) {
                         showMessageNotification(
                             "Acción disponible en CadrIA",
@@ -333,9 +336,13 @@ class WakeWordForegroundService : Service() {
                 }
                 if (speechResult == null) {
                     textToSpeechController.stop()
+                    listenForFollowUp = false
                     Log.w(LOG_TAG, "TTS excedió el tiempo máximo")
                 } else {
-                    speechResult.onFailure { Log.w(LOG_TAG, "No se pudo reproducir TTS", it) }
+                    speechResult.onFailure {
+                        listenForFollowUp = false
+                        Log.w(LOG_TAG, "No se pudo reproducir TTS", it)
+                    }
                 }
             }
         }
@@ -344,7 +351,18 @@ class WakeWordForegroundService : Service() {
             launchTransition completion@{
                 if (assistantTurnJob !== turnJob) return@completion
                 assistantTurnJob = null
-                restoreWakeWordLocked()
+                if (AssistantFollowUpPolicy.inBackground(
+                        listenForFollowUp,
+                        _status.value.modeEnabled,
+                        activityVisible,
+                    )
+                ) {
+                    _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.AWAITING_USER)
+                    updateNotification("CadrIA", "Escuchando confirmación…")
+                    startVoskRecognitionLocked()
+                } else {
+                    restoreWakeWordLocked()
+                }
             }
         }
         turnJob.start()

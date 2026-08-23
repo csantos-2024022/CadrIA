@@ -20,6 +20,7 @@ data class AssistantTurnResult(
     val action: DeviceAction?,
     val actionStatus: AssistantActionStatus,
     val actionResult: DeviceActionResult? = null,
+    val awaitingFollowUp: Boolean = false,
 )
 
 class AssistantTurnProcessor(
@@ -52,6 +53,7 @@ class AssistantTurnProcessor(
                 reply = response.reply,
                 action = null,
                 actionStatus = AssistantActionStatus.NOT_REQUESTED,
+                awaitingFollowUp = response.awaitingFollowUp,
             )
 
         if (!canExecuteAction(action)) {
@@ -59,6 +61,7 @@ class AssistantTurnProcessor(
                 reply = "Necesito que abras CadrIA para realizar esa acción.",
                 action = action,
                 actionStatus = AssistantActionStatus.BLOCKED,
+                awaitingFollowUp = response.awaitingFollowUp,
             )
         }
 
@@ -73,6 +76,7 @@ class AssistantTurnProcessor(
                 AssistantActionStatus.FAILED
             },
             actionResult = actionResult,
+            awaitingFollowUp = response.awaitingFollowUp,
         )
     }
 }

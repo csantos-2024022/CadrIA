@@ -21,6 +21,15 @@ class AssistantTurnProcessorTest {
     }
 
     @Test
+    fun `preserves backend follow up request without executing an action`() = runBlocking {
+        val result = processor(ChatResponse("¿Quieres la de Bad Bunny?", awaitingFollowUp = true))
+            .process("pon DAKITI").getOrThrow()
+
+        assertTrue(result.awaitingFollowUp)
+        assertEquals(AssistantActionStatus.NOT_REQUESTED, result.actionStatus)
+    }
+
+    @Test
     fun `uses local action reply when action executes`() = runBlocking {
         val action = DeviceAction("TORCH_ON")
         val processor = processor(ChatResponse("Encendiendo", action)) {
