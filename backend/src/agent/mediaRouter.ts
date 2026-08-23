@@ -1,7 +1,7 @@
 export type MediaRouteResult = {
   handled: true;
   reply: string;
-  action: { type: string };
+  action: { type: string; query?: string };
 };
 
 export function routeMediaControl(userMessage: string): MediaRouteResult | null {
@@ -36,7 +36,39 @@ export function routeMediaControl(userMessage: string): MediaRouteResult | null 
   ];
 
   const route = routes.find(({ phrases }) => phrases.includes(message));
-  return route ? { handled: true, reply: route.reply, action: { type: route.type } } : null;
+  if (route) return { handled: true, reply: route.reply, action: { type: route.type } };
+
+  const search = matchSearchCommand(userMessage);
+  if (!search) return null;
+  return {
+    handled: true,
+    reply: `Buscando ${search.query} en YouTube Music.`,
+    action: { type: search.type, query: search.query },
+  };
+}
+
+function matchSearchCommand(userMessage: string): { type: string; query: string } | null {
+  const text = userMessage.trim().replace(/[.!?]+$/u, "").trim();
+  const patterns: Array<{ regex: RegExp; type: string; prefix?: string }> = [
+    { regex: /^busca(?:me)?\s+(.+?)(?:\s+en\s+youtube\s+m[uú]sic)?$/iu, type: "MEDIA_SEARCH" },
+    { regex: /^(?:pon(?:me)?|reproduce)\s+m[uú]sica\s+de\s+(.+)$/iu, type: "MEDIA_PLAY_ARTIST" },
+    { regex: /^quiero\s+(?:escuchar|o[ií]r)\s+a\s+(.+)$/iu, type: "MEDIA_PLAY_ARTIST" },
+    { regex: /^(?:pon(?:me)?|reproduce)\s+(mi\s+playlist(?:\s+de|\s+para)?\s+.+)$/iu, type: "MEDIA_PLAY_PLAYLIST" },
+    { regex: /^(?:pon(?:me)?|reproduce)\s+(?:la\s+canci[oó]n\s+)?(.+)$/iu, type: "MEDIA_SEARCH_AND_PLAY" },
+    { regex: /^quiero\s+(?:escuchar|o[ií]r)\s+(.+)$/iu, type: "MEDIA_SEARCH_AND_PLAY" },
+  ];
+
+  for (const { regex, type } of patterns) {
+    const query = text.match(regex)?.[1]?.trim();
+    if (query && !isReservedNonMusicQuery(query)) return { type, query };
+  }
+  return null;
+}
+
+function isReservedNonMusicQuery(query: string): boolean {
+  const normalized = normalizeSpanish(query);
+  return /^(?:(?:un|una|el|la)\s+)?(?:alarma|temporizador|timer|linterna|luz|flash)(?:\s|$)/u.test(normalized) ||
+    /^(?:pausa|la musica|musica|siguiente|cancion anterior)$/u.test(normalized);
 }
 
 import { normalizeSpanish } from "./spanishNormalizer.js";
