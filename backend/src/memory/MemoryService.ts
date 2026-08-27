@@ -64,7 +64,7 @@ export class MemoryService {
       const deleted = await this.repository.softDelete(this.scope, memory.id);
       return { handled: true, reply: deleted ? "Listo, lo olvidé." : "No tenía nada guardado sobre eso." };
     }
-    return { handled: true, reply: queryReply(memory) };
+    return { handled: true, reply: queryReply(memory), memory };
   }
 
   async listForRetrieval(limit = 200): Promise<MemoryRecord[]> {
@@ -102,6 +102,12 @@ export class MemoryService {
   private match(query: string, memories: MemoryRecord[], limit = 5): MemoryRecord[] {
     const exact = memories.filter((memory) => memory.normalizedKey === query);
     if (exact.length) return exact.slice(0, limit);
+    const exactValue = memories.filter((memory) => normalizeValue(memory.value) === query);
+    if (exactValue.length) return exactValue.slice(0, limit);
+    if (/^(?:aplicacion de musica|musica preferida)$/u.test(query)) {
+      return memories.filter((memory) => memory.category === "preference" &&
+        /^(?:youtube music|spotify)$/u.test(normalizeValue(memory.value))).slice(0, limit);
+    }
     const queryTokens = tokenSet(query);
     const complete = memories.filter((memory) => {
       const keyTokens = tokenSet(memory.normalizedKey);
@@ -110,6 +116,10 @@ export class MemoryService {
     });
     return complete.slice(0, limit);
   }
+}
+
+function normalizeValue(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 }
 
 function tokenSet(value: string): Set<string> {

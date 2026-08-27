@@ -2,7 +2,7 @@ import type { ToolDefinition } from "../ai/providers/AIProvider.js";
 import { getTimeDefinition, getTime } from "./system/getTime.js";
 import { getRecentNotificationsDefinition, getRecentNotifications } from "./notifications/getRecentNotifications.js";
 import { listMessagesDefinition, listMessages } from "./gmail/listMessages.js";
-import { listEventsDefinition, listEvents } from "./calendar/listEvents.js";
+import { listEvents } from "./calendar/listEvents.js";
 
 /**
  * Registro central: cada Tool nueva se agrega aquí una sola vez.
@@ -16,7 +16,8 @@ export const toolDefinitions: ToolDefinition[] = [
   getTimeDefinition,
   getRecentNotificationsDefinition,   // ← nuevo
   listMessagesDefinition,   // ← nuevo
-  listEventsDefinition,     // ← nuevo
+  // Calendar se enruta de forma determinista antes del proveedor IA.
+  // El handler se conserva para compatibilidad interna, pero no se expone a Gemini.
 ];
 
 export const toolHandlers: Record<string, ToolHandler> = {

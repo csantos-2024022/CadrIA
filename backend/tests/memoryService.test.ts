@@ -28,6 +28,18 @@ describe("MemoryService", () => {
     expect((await service.route("¿cómo se llama mi perro?")).reply).toBe("Tu perro se llama Max.");
     expect((await service.route("¿qué tengo guardado sobre YouTube Music?")).reply)
       .toBe("Recuerdo que prefieres YouTube Music.");
+    expect((await service.route("¿qué aplicación de música prefiero?")).reply)
+      .toBe("Recuerdo que prefieres YouTube Music.");
+  });
+
+  it("actualiza una preferencia musical explícita sin crear dos decisiones", async () => {
+    const repository = new InMemoryRepository();
+    const service = new MemoryService(repository);
+    await service.route("recuerda que prefiero YouTube Music");
+    await service.route("ahora prefiero Spotify");
+    expect(repository.records.filter((record) => !record.deletedAt)).toHaveLength(1);
+    expect((await service.route("qué aplicación de música prefiero")).reply)
+      .toBe("Recuerdo que prefieres Spotify.");
   });
 
   it("no selecciona ni borra una coincidencia ambigua", async () => {

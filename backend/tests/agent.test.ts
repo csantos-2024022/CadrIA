@@ -4,8 +4,39 @@ import { MockProvider } from "./mocks/MockProvider.js";
 import type { ToolResultMessage } from "../src/ai/providers/AIProvider.js";
 import type { MemoryRetriever } from "../src/memory/MemoryRetriever.js";
 import type { MemoryRecord } from "../src/memory/MemoryModels.js";
+import { MemoryService } from "../src/memory/MemoryService.js";
+import type { MemoryRepository } from "../src/memory/MemoryRepository.js";
 
 describe("runAgent", () => {
+  it("reutiliza un único proyecto recordado en el seguimiento conversacional", async () => {
+    const project = memory("proyecto", "InventarioPro", "project");
+    const service = new MemoryService(readOnlyRepository(project));
+    const provider = new MockProvider([
+      { text: "InventarioPro es tu proyecto.", stopReason: "end_turn" },
+      { text: "Recuerdo ese proyecto.", stopReason: "end_turn" },
+    ]);
+    const retriever = fixedRetriever([project]);
+
+    await runAgent(provider, "Cuéntame algo sobre mi proyecto", { memoryService: service, memoryRetriever: retriever });
+    await runAgent(provider, "¿Y qué recuerdas de él?", { memoryService: service, memoryRetriever: fixedRetriever([]) });
+
+    expect(provider.calls[1].systemPrompt).toContain("InventarioPro");
+  });
+
+  it("una referencia conversacional explícita gana sobre el proyecto persistente", async () => {
+    const project = memory("proyecto", "InventarioPro", "project");
+    const service = new MemoryService(readOnlyRepository(project));
+    const provider = new MockProvider([
+      { text: "Entendido.", stopReason: "end_turn" },
+      { text: "Podemos mejorar CadrIA.", stopReason: "end_turn" },
+    ]);
+
+    await runAgent(provider, "Ahora estoy hablando de CadrIA", { memoryService: service, memoryRetriever: fixedRetriever([]) });
+    await runAgent(provider, "¿Qué podemos mejorar de este proyecto?", { memoryService: service, memoryRetriever: fixedRetriever([project]) });
+
+    expect(provider.calls[1].systemPrompt).toContain("CadrIA");
+    expect(provider.calls[1].systemPrompt).not.toContain("InventarioPro");
+  });
   it("entrega únicamente recuerdos seleccionados al proveedor conversacional", async () => {
     const provider = new MockProvider([{ text: "Podrías escuchar a Billie Eilish.", stopReason: "end_turn" }]);
     await runAgent(provider, "recomiéndame música", {
@@ -148,6 +179,16 @@ function memory(key: string, value: string, category: MemoryRecord["category"]):
   return {
     id: 1, scope: "test", key, normalizedKey: key, value, category,
     createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function readOnlyRepository(...records: MemoryRecord[]): MemoryRepository {
+  return {
+    list: async (_scope, limit = 200) => records.slice(0, limit),
+    upsert: async () => { throw new Error("not used"); },
+    softDelete: async () => false,
+    updateValue: async () => null,
+    softDeleteAll: async () => 0,
   };
 }
 

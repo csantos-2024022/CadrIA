@@ -18,7 +18,9 @@ object GoogleAuthManager {
             .setRequestedScopes(
                 listOf(
                     Scope("https://www.googleapis.com/auth/gmail.readonly"),
-                    Scope("https://www.googleapis.com/auth/calendar.readonly")
+                    // calendar.events permite leer y administrar únicamente
+                    // eventos, sin ampliar el acceso a configuración/calendarios.
+                    Scope("https://www.googleapis.com/auth/calendar.events")
                 )
             )
             .requestOfflineAccess(SERVER_CLIENT_ID, true)

@@ -28,6 +28,7 @@ export type MemoryRouteResult = {
   handled: boolean;
   reply?: string;
   confirmation?: { type: "DELETE_ALL" };
+  memory?: MemoryRecord;
 };
 
 export type MemoryPublicDto = Pick<MemoryRecord, "id" | "key" | "value" | "category" | "updatedAt">;

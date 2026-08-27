@@ -27,7 +27,10 @@ describe("lenguaje natural local", () => {
     },
   );
 
-  it("no ejecuta pronombres sin referente", async () => {
-    expect((await tryLocalRoute("llámalo")).handled).toBe(false);
+  it("intercepta pronombres sin referente sin ejecutar ni delegar a Gemini", async () => {
+    const result = await tryLocalRoute("llámalo");
+    expect(result.handled).toBe(true);
+    expect(result.action).toBeUndefined();
+    expect(result.reply).toContain("dispositivo");
   });
 });

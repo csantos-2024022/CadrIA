@@ -27,12 +27,13 @@ export async function chatRoutes(app: FastifyInstance, provider: AIProvider) {
         sources: result.sources,
       };
     } catch (err) {
-  request.log.error(err);
-
   const error = err as {
     status?: number;
+    code?: number | string;
+    name?: string;
     message?: string;
   };
+  request.log.warn({ status: error.status, code: error.code, name: error.name }, "Fallo procesando chat");
 
   // Gemini / proveedor de IA sin cuota temporalmente
   if (
@@ -48,9 +49,46 @@ export async function chatRoutes(app: FastifyInstance, provider: AIProvider) {
     };
   }
 
+  if (isTemporaryAIError(err)) {
+    return {
+      reply: "La IA está temporalmente ocupada. Inténtalo de nuevo en un momento.",
+    };
+  }
+
   return reply.status(500).send({
     error: "Error interno del agente.",
   });
 }
   });
+}
+
+function isTemporaryAIError(value: unknown): boolean {
+  let current: unknown = value;
+  for (let depth = 0; current && depth < 4; depth++) {
+    const error = current as {
+      status?: number | string;
+      code?: number | string;
+      name?: string;
+      message?: string;
+      cause?: unknown;
+    };
+    const status = Number(error.status ?? error.code);
+    const description = `${error.name ?? ""} ${error.code ?? ""} ${error.message ?? ""}`.toUpperCase();
+    if (
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      description.includes("UNAVAILABLE") ||
+      description.includes("HIGH DEMAND") ||
+      description.includes("ETIMEDOUT") ||
+      description.includes("TIMED OUT") ||
+      description.includes("TIMEOUT") ||
+      description.includes("ABORTERROR")
+      || description.includes("ECONNRESET")
+      || description.includes("ENOTFOUND")
+      || description.includes("SYNTAXERROR")
+    ) return true;
+    current = error.cause;
+  }
+  return false;
 }

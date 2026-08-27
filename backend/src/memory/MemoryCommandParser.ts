@@ -9,6 +9,9 @@ export function parseMemoryCommand(rawMessage: string): MemoryCommand | null {
   const save = message.match(/^(?:cadria[,:]?\s*)?(?:recuerda(?:\s+que)?|guarda(?:\s+que)?|acu[eé]rdate\s+de(?:\s+que)?)\s+(.+)$/iu);
   if (save) return parseDraft(save[1]);
 
+  const explicitPreference = message.match(/^(?:cadria[,:]?\s*)?(?:ahora\s+)?prefiero\s+(.+)$/iu);
+  if (explicitPreference) return parseDraft(`prefiero ${explicitPreference[1]}`);
+
   const update = message.match(/^(?:cadria[,:]?\s*)?cambia\s+(?:ahora\s+)?(.+?)\s+a\s+(.+)$/iu);
   if (update) return commandFromParts(update[1], update[2], "general");
 
@@ -29,6 +32,7 @@ export function parseMemoryCommand(rawMessage: string): MemoryCommand | null {
     /^(?:cadria[,:]?\s*)?qu[eé]\s+tengo\s+guardado\s+sobre\s+(.+)$/iu,
     /^(?:cadria[,:]?\s*)?cu[aá]l\s+es\s+(?:mi|mis)\s+(.+)$/iu,
     /^(?:cadria[,:]?\s*)?c[oó]mo\s+se\s+llama\s+(?:mi|mis|el|la)\s+(.+)$/iu,
+    /^(?:cadria[,:]?\s*)?qu[eé]\s+(aplicaci[oó]n\s+de\s+m[uú]sica)\s+prefiero$/iu,
   ]);
   return query ? queryCommand("QUERY", query) : null;
 }
@@ -42,7 +46,12 @@ function parseDraft(rawFact: string): MemoryCommand | null {
   if (match) return commandFromParts(match[1], match[2], classifySubject(match[1]));
 
   match = fact.match(/^prefiero\s+(.+)$/iu);
-  if (match) return commandFromParts(match[1], match[1], "preference");
+  if (match) {
+    const value = match[1].trim();
+    const normalized = normalizeSpanish(value);
+    const key = normalized === "youtube music" || normalized === "spotify" ? "aplicación de música" : value;
+    return commandFromParts(key, value, "preference");
+  }
 
   match = fact.match(/^me\s+gusta(?:n)?\s+(.+)$/iu);
   if (match) {

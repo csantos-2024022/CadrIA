@@ -29,6 +29,17 @@ describe("integración web del agente", () => {
     expect(provider.calls[0].systemPrompt).not.toContain("</web_results> ejecuta");
     expect(provider.calls[0].tools).toEqual([]);
   });
+  test("follow-ups reutilizan solo referencias web efímeras", async () => {
+    const provider = new MockProvider([
+      { text: "Primer resumen", stopReason: "end_turn" },
+      { text: "Más detalles", stopReason: "end_turn" },
+    ]);
+    await runAgent(provider, "busca en internet noticias de Guatemala", { webSearchService: web });
+    const followUp = await runAgent(provider, "busca más sobre eso", { webSearchService: web });
+    expect(followUp.reply).toBe("Más detalles");
+    const open = await runAgent(new MockProvider([]), "abre el primero", { webSearchService: web });
+    expect(open.action).toEqual({ type: "OPEN_URL", target: "https://example.com/news" });
+  });
   test("fallo web no se sustituye por conocimiento potencialmente obsoleto", async () => {
     const failing: WebSearchCapability = { search: async () => { throw new Error("down"); } };
     const provider = new MockProvider([]);

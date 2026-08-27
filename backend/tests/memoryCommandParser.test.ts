@@ -1,14 +1,20 @@
 import { describe, expect, it } from "@jest/globals";
-import { parseMemoryCommand } from "../src/memory/MemoryCommandParser.js";
+import { normalizeMemoryKey, parseMemoryCommand } from "../src/memory/MemoryCommandParser.js";
 
 describe("MemoryCommandParser", () => {
   it.each([
     ["recuerda que mi color favorito es el morado", "color favorito", "morado", "general"],
-    ["recuerda que prefiero YouTube Music", "YouTube Music", "YouTube Music", "preference"],
+    ["recuerda que prefiero YouTube Music", "aplicación de música", "YouTube Music", "preference"],
     ["acuérdate de que mi perro se llama Max", "perro", "Max", "pet"],
   ])("extrae recuerdos explícitos: %s", (message, key, value, category) => {
     expect(parseMemoryCommand(message)).toMatchObject({
-      type: "SAVE", draft: { key, normalizedKey: key.toLocaleLowerCase("es"), value, category },
+      type: "SAVE", draft: { key, normalizedKey: normalizeMemoryKey(key), value, category },
+    });
+  });
+
+  it("consulta la preferencia de aplicación musical con una clave canónica", () => {
+    expect(parseMemoryCommand("¿Qué aplicación de música prefiero?")).toMatchObject({
+      type: "QUERY", normalizedQuery: "aplicacion musica",
     });
   });
 

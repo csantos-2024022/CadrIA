@@ -13,6 +13,12 @@ describe("memory management routes", () => {
     const app = Fastify();
     const service = new MemoryService(repository);
     await memoryRoutes(app, service, settings());
+    let deleteContentType: string | undefined;
+    app.addHook("onRequest", async (request) => {
+      if (request.method === "DELETE" && request.url === `/memory/1`) {
+        deleteContentType = request.headers["content-type"];
+      }
+    });
 
     const listed = await app.inject({ method: "GET", url: "/memory" });
     expect(listed.statusCode).toBe(200);
@@ -25,6 +31,7 @@ describe("memory management routes", () => {
     expect(updated.json().memory.value).toBe("azul");
     const deleted = await app.inject({ method: "DELETE", url: `/memory/${item.id}` });
     expect(deleted.statusCode).toBe(200);
+    expect(deleteContentType).toBeUndefined();
     expect(deleted.json()).toEqual({ deleted: true });
     expect((await app.inject({ method: "GET", url: "/memory" })).json().memories).toEqual([]);
     expect(await new DeterministicMemoryRetriever(service, undefined, () => undefined)
@@ -37,11 +44,18 @@ describe("memory management routes", () => {
     await repository.upsert("default-installation", draft("uno", "1"));
     const app = Fastify();
     await memoryRoutes(app, new MemoryService(repository), settings());
+    let deleteAllContentType: string | undefined;
+    app.addHook("onRequest", async (request) => {
+      if (request.method === "DELETE" && request.url === "/memory") {
+        deleteAllContentType = request.headers["content-type"];
+      }
+    });
     expect((await app.inject({ method: "DELETE", url: "/memory", payload: {} })).statusCode).toBe(400);
     const deleted = await app.inject({
       method: "DELETE", url: "/memory", payload: { confirmation: "BORRAR TODA MI MEMORIA" },
     });
     expect(deleted.json()).toEqual({ deleted: 1 });
+    expect(deleteAllContentType).toContain("application/json");
     await app.close();
   });
 

@@ -3,10 +3,13 @@ import { routeAlarmOrTimer } from "./alarmRouter.js";
 import { routeMediaControl } from "./mediaRouter.js";
 import { ReminderRouter } from "./reminderRouter.js";
 import { normalizeSpanish } from "./spanishNormalizer.js";
+import { CalendarRouter } from "../calendar/CalendarRouter.js";
+import { GoogleCalendarGateway } from "../calendar/GoogleCalendarGateway.js";
 
 export type LocalRouteResult = {
   handled: boolean;
   reply?: string;
+  awaitingFollowUp?: boolean;
   action?: {
     type: string;
     target?: string;
@@ -24,6 +27,7 @@ export type LocalRouteResult = {
 };
 
 const reminderRouter = new ReminderRouter();
+const calendarRouter = new CalendarRouter(new GoogleCalendarGateway());
 
 /**
  * Intenta resolver comandos simples sin utilizar IA.
@@ -36,6 +40,21 @@ export async function tryLocalRoute(
   userMessage: string
 ): Promise<LocalRouteResult> {
   const message = normalizeSpanish(userMessage);
+
+  // Calendar es determinista y precede a Gemini. El router conserva solo IDs,
+  // etiquetas resumidas y aclaraciones durante unos minutos.
+  const calendarRoute = await calendarRouter.route(userMessage);
+  if (calendarRoute) return calendarRoute;
+
+  // Las conversaciones y sus mensajes viven únicamente en el dispositivo.
+  // Un cliente actual resuelve estas frases antes de llamar /chat; esta barrera
+  // evita que clientes antiguos envíen la consulta o un nombre al proveedor IA.
+  if (isPrivateMessageQuery(message)) {
+    return { handled: true, reply: "No tengo mensajes recientes disponibles." };
+  }
+  if (isPrivateContactFollowUp(message)) {
+    return { handled: true, reply: "Necesito resolver esa referencia con tus contactos en el dispositivo." };
+  }
 
   const callRoute = routeCall(userMessage);
   if (callRoute) return callRoute;
@@ -487,6 +506,20 @@ function formatGuatemalaTime(iso: string): string {
     minute: "2-digit",
     hour12: true,
   }).format(date);
+}
+
+function isPrivateMessageQuery(message: string): boolean {
+  return /^(?:quien me (?:ha )?escribio|quien me mando (?:un )?mensaje|tengo mensajes(?: nuevos| de whatsapp)?|quien me escribio por whatsapp)$/u.test(message) ||
+    /^(?:que (?:me )?(?:escribio|dijo)|que mensaje (?:mando|envio)|lee (?:el )?mensaje de)\s+.+$/u.test(message) ||
+    /^(?:lee|leeme) (?:mis (?:ultimos mensajes|mensajes recientes|mensajes)|los mensajes de whatsapp)$/u.test(message) ||
+    /^(?:que mensajes tengo|que me perdi|cuantos mensajes(?: nuevos)? tengo|tengo algo importante|hay algo importante)$/u.test(message);
+}
+
+function isPrivateContactFollowUp(message: string): boolean {
+  return /^(?:cuantos? .+ tengo|cuales .+ tengo)$/u.test(message) ||
+    /^(?:cuales son|quienes son|cuales son sus numeros|que numeros tienen|que numero tiene(?: .+)?|cual es el numero (?:de|del|tiene) .+)$/u.test(message) ||
+    /^(?:el|la)? ?(?:primero|primera|segundo|segunda|tercero|tercera|ultimo|ultima)$/u.test(message) ||
+    /^(?:el del trabajo|el de casa|el movil|el celular|llamalo|llamala|llamale|marcale|mandale un whatsapp|enviale un whatsapp|escribele)$/u.test(message);
 }
 
 function routeCall(userMessage: string): LocalRouteResult | null {

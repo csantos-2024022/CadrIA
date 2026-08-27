@@ -14,6 +14,10 @@ import { isExplicitWebSearch, routeWebSearch } from "../web/WebSearchRouter.js";
 import { WebSearchService, type WebSearchCapability } from "../web/WebSearchService.js";
 import { formatWebContext } from "../web/WebSearchContextFormatter.js";
 import type { WebSearchDecision, WebSource } from "../web/WebSearchModels.js";
+import { resolveSafeMemoryPreference } from "../memory/SafeMemoryPreferenceResolver.js";
+import { MemoryConversationContext } from "../memory/MemoryConversationContext.js";
+import { InteractionContext } from "../conversation/InteractionContext.js";
+import { normalizeSpanish } from "./spanishNormalizer.js";
 
 const SYSTEM_PROMPT = `Eres CadrIA, un asistente personal para Android.
 Respondes de forma breve, clara y natural, como en una conversación hablada.
@@ -72,6 +76,8 @@ const memoryInteractions = new WeakMap<MemoryService, {
   suggestions: MemorySuggestionEngine;
   context: MemoryInteractionContext;
 }>();
+const memoryConversationContexts = new WeakMap<MemoryService, MemoryConversationContext>();
+const interactionContext = new InteractionContext();
 
 
 export async function runAgent(
@@ -88,6 +94,12 @@ export async function runAgent(
   } = {},
 ): Promise<AgentResult> {
   const memoryService = dependencies.memoryService ?? (defaultMemoryService ??= new MemoryService());
+  let memoryConversationContext = memoryConversationContexts.get(memoryService);
+  if (!memoryConversationContext) {
+    memoryConversationContext = new MemoryConversationContext();
+    memoryConversationContexts.set(memoryService, memoryConversationContext);
+  }
+  const explicitConversationReference = memoryConversationContext.observe(userMessage);
   let interaction = memoryInteractions.get(memoryService);
   const suggestionEngine = dependencies.memorySuggestionEngine ?? interaction?.suggestions ??
     new MemorySuggestionEngine(memoryService);
@@ -101,11 +113,14 @@ export async function runAgent(
   if (pendingMemoryInteraction) return pendingMemoryInteraction;
   const memoryResult = await memoryService.route(userMessage);
   if (memoryResult.handled) {
+    if (memoryResult.memory) memoryConversationContext.remember(memoryResult.memory);
     const reply = memoryResult.reply ?? "No pude procesar ese recuerdo.";
     return memoryResult.confirmation?.type === "DELETE_ALL"
       ? memoryInteractionContext.beginDeleteAll(reply)
       : { reply };
   }
+  const safePreference = await resolveSafeMemoryPreference(memoryService, userMessage);
+  if (safePreference) return safePreference;
 
   const resolver = dependencies.youtubeResolver ??
     (defaultYouTubeResolver ??= new YouTubeMusicResolver());
@@ -116,6 +131,9 @@ export async function runAgent(
   }
   const clarification = musicContext.handle(userMessage);
   if (clarification) return clarification;
+  const generalFollowUp = resolveGeneralFollowUp(userMessage);
+  if (generalFollowUp?.action) return { reply: "Abriendo el resultado.", action: generalFollowUp.action };
+  if (generalFollowUp?.web) return performWebSearch(provider, generalFollowUp.web, dependencies.webSearchService);
   // Las búsquedas web explícitas deben preceder al router multimedia, cuyo
   // vocabulario también incluye "busca". Las inferidas siguen detrás de las
   // funciones locales para que hora, batería, etc. nunca usen Internet.
@@ -147,6 +165,7 @@ if (localResult.handled && localResult.reply) {
   return {
     reply: localResult.reply,
     action,
+    awaitingFollowUp: localResult.awaitingFollowUp,
   };
 }
 
@@ -167,20 +186,25 @@ if (localResult.handled && localResult.reply) {
 
   const memoryRetriever = dependencies.memoryRetriever ??
     (process.env.DATABASE_URL ? new DeterministicMemoryRetriever(memoryService) : undefined);
-  const relevantMemories = memoryRetriever
+  const contextualMemories = memoryConversationContext.relevantMemory(userMessage);
+  const relevantMemories = contextualMemories ?? (memoryRetriever
     ? await memoryRetriever.retrieve(userMessage, 5).catch(() => {
       console.debug("memory retrieval", { attempted: true, candidates: 0, selected: 0, durationMs: 0, failed: true });
       return [];
     })
-    : [];
+    : []);
+  if (!explicitConversationReference && relevantMemories.length === 1) {
+    memoryConversationContext.remember(relevantMemories[0]);
+  }
   const memoryContext = formatMemoryContext(relevantMemories);
+  const conversationalReference = memoryConversationContext.prompt(userMessage);
 
   const messages: AIMessage[] = [{ role: "user", content: userMessage }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await provider.complete({
       messages,
-      systemPrompt: SYSTEM_PROMPT + memoryContext,
+      systemPrompt: SYSTEM_PROMPT + memoryContext + conversationalReference,
       tools: [semanticActionTool, ...toolDefinitions],
     });
 
@@ -249,6 +273,11 @@ async function performWebSearch(
     const response = await service.search({ query: decision.query, topic: decision.topic, maxResults: 5 });
     if (!response.results.length) return { reply: "No encontré fuentes suficientes para responder con seguridad." };
     const context = formatWebContext(response);
+    interactionContext.set({
+      domain: "WEB",
+      topic: decision.query,
+      recent: response.results.slice(0, 5).map(result => ({ id: result.url, label: result.title, detail: result.source })),
+    });
     const synthesis = await provider.complete({
       messages: [{ role: "user", content: decision.query }],
       systemPrompt: SYSTEM_PROMPT + context.prompt,
@@ -261,4 +290,20 @@ async function performWebSearch(
   } catch {
     return { reply: "No pude consultar Internet en este momento. Intenta de nuevo más tarde." };
   }
+}
+
+function resolveGeneralFollowUp(message: string): { web?: WebSearchDecision; action?: AgentResult["action"] } | null {
+  const normalized = normalizeSpanish(message);
+  const current = interactionContext.get("WEB");
+  if (!current) return null;
+  if (/^(?:busca mas sobre eso|investiga mas sobre eso|y despues|cuanto falta)$/u.test(normalized) && current.topic) {
+    const prefix = normalized === "cuanto falta" ? "cuánto falta para " : "más información sobre ";
+    return { web: { query: prefix + current.topic, topic: "GENERAL" } };
+  }
+  const ordinal = /^(?:abrelo|abre el primero|el primero)$/u.test(normalized) ? 0 : /^(?:abre el segundo|el segundo)$/u.test(normalized) ? 1 : null;
+  if (ordinal != null) {
+    const selected = interactionContext.select(ordinal);
+    if (selected?.id.startsWith("https://")) return { action: { type: "OPEN_URL", target: selected.id } };
+  }
+  return null;
 }

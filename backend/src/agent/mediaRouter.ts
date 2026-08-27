@@ -14,7 +14,7 @@ export function routeMediaControl(userMessage: string): MediaRouteResult | null 
       reply: "Pausando la música.",
     },
     {
-      phrases: ["reanuda", "reanuda la musica", "continua la musica", "continua lo que estaba escuchando", "sigue con la musica", "pon la musica"],
+      phrases: ["reanuda", "reanuda la musica", "continua la musica", "continua lo que estaba escuchando", "sigue con la musica", "pon la musica", "pon musica", "reproduce musica"],
       type: "MEDIA_PLAY",
       reply: "Continuando la música.",
     },
