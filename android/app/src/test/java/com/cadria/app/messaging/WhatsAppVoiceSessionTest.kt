@@ -10,6 +10,7 @@ import com.cadria.app.messaging.whatsapp.WhatsAppVoiceCommand
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceCommandParser
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceSession
+import com.cadria.app.conversation.ConversationContextStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,6 +34,141 @@ class WhatsAppVoiceSessionTest {
             WhatsAppVoiceCommandParser.parse("Respóndele que sí"),
         )
         assertNull(WhatsAppVoiceCommandParser.parse("Busca restaurantes cerca"))
+    }
+
+    @Test fun `consultas privadas de mensajes siempre se interceptan localmente`() {
+        val session = Fixture().session
+        listOf(
+            "¿Quién me escribió?",
+            "¿Qué me escribió mamá?",
+            "Léeme mis mensajes recientes",
+            "¿Tengo mensajes nuevos?",
+            "¿Quién me mandó mensaje?",
+        ).forEach { query ->
+            assertTrue("La consulta escapó al backend: $query", session.handle(query) is WhatsAppVoiceOutcome.Completed)
+        }
+    }
+
+    @Test fun `resume remitentes sin leer contenido y limita la respuesta`() {
+        val outcome = Fixture().session.handle("¿Quién me escribió?") as WhatsAppVoiceOutcome.Completed
+        assertEquals("Te escribió Mamá ❤️.", outcome.speech)
+        assertTrue("¿Dónde estás?" !in outcome.speech)
+    }
+
+    @Test fun `sin historial devuelve respuesta local estable`() {
+        val session = WhatsAppVoiceSession(conversations = { emptyList() }, match = { ConversationMatch.NotFound })
+        listOf("¿Quién me escribió?", "Léeme mis mensajes recientes", "¿Qué me escribió mamá?").forEach {
+            assertEquals(
+                WhatsAppVoiceOutcome.Completed("No tengo mensajes recientes disponibles."),
+                session.handle(it),
+            )
+        }
+    }
+
+    @Test fun `lectura ambigua pregunta y no adivina`() {
+        val outcome = Fixture(ambiguous = true).session.handle("¿Qué me escribió Daniel?") as WhatsAppVoiceOutcome.Completed
+        assertTrue(outcome.speech.contains("¿De quién"))
+    }
+
+    @Test fun `lee como maximo tres mensajes en orden natural`() {
+        val karen = conversationWithMessages("karen", "Karen", listOf("Uno", "Dos", "Tres", "Cuatro"))
+        val session = WhatsAppVoiceSession(
+            conversations = { listOf(karen) },
+            match = { ConversationMatch.Found(karen) },
+        )
+
+        val speech = (session.handle("¿Qué dijo Karen?") as WhatsAppVoiceOutcome.Completed).speech
+
+        assertTrue(speech.indexOf("Dos") < speech.indexOf("Tres"))
+        assertTrue(speech.indexOf("Tres") < speech.indexOf("Cuatro"))
+        assertTrue("Uno" !in speech)
+        assertTrue(speech.contains("otro mensaje"))
+    }
+
+    @Test fun `lista remitentes una vez y selecciona el segundo por contexto`() {
+        val karen = conversationWithMessages("karen", "Karen", listOf("Hola"), 2_000)
+        val carlos = conversationWithMessages("carlos", "Carlos", listOf("Ya llegué"), 1_000)
+        val context = ConversationContextStore()
+        val session = WhatsAppVoiceSession(
+            conversations = { listOf(karen, carlos) },
+            match = { query -> if (query.contains("Karen", true)) ConversationMatch.Found(karen) else ConversationMatch.Found(carlos) },
+            generalContext = context,
+        )
+
+        val senders = (session.handle("¿Quién me escribió?") as WhatsAppVoiceOutcome.Completed).speech
+        val second = (session.handle("¿Qué dijo el segundo?") as WhatsAppVoiceOutcome.Completed).speech
+
+        assertEquals("Te escribieron Karen y Carlos.", senders)
+        assertTrue(second.startsWith("Carlos te escribió"))
+        assertEquals("carlos", context.current()?.selectedConversationId)
+    }
+
+    @Test fun `sin acceso explica el permiso y no delega`() {
+        val session = WhatsAppVoiceSession(
+            conversations = { emptyList() },
+            notificationAccessAvailable = { false },
+        )
+        val outcome = session.handle("¿Quién me escribió?") as WhatsAppVoiceOutcome.Completed
+        assertTrue(outcome.speech.contains("necesita acceso a notificaciones"))
+    }
+
+    @Test fun `resumen conteo importancia y consultas privadas se resuelven localmente`() {
+        val fixture = Fixture()
+        listOf(
+            "¿Qué me perdí?", "¿Cuántos mensajes tengo?", "¿Tengo algo importante?",
+            "Léeme mis mensajes", "¿Quién me escribió por WhatsApp?", "¿Qué dijo mamá?",
+        ).forEach { query ->
+            assertTrue("No se interceptó: $query", fixture.session.handle(query) is WhatsAppVoiceOutcome.Completed)
+        }
+    }
+
+    @Test fun `ordinal sin contexto no elige ni responde`() {
+        val fixture = Fixture()
+        val outcome = fixture.session.handle("¿Qué dijo el segundo?") as WhatsAppVoiceOutcome.Completed
+        assertEquals("¿A cuál conversación te refieres?", outcome.speech)
+    }
+
+    @Test fun `despues de leer el segundo responde a esa conversacion`() {
+        val karen = conversationWithMessages("karen", "Karen", listOf("Hola"), 2_000)
+        val carlos = conversationWithMessages("carlos", "Carlos", listOf("Ya llegué"), 1_000)
+        val context = ConversationContextStore()
+        val reference = ReplyActionReference("key-carlos", "com.whatsapp", carlos.id, 1)
+        val target = FakeTarget(reference)
+        val controller = NotificationReplyController(
+            conversationById = { id -> listOf(karen, carlos).singleOrNull { it.id == id } },
+            conversationByQuery = { ConversationMatch.NotFound },
+            actions = FakeSource(target),
+        )
+        val session = WhatsAppVoiceSession(
+            conversations = { listOf(karen, carlos) },
+            match = { ConversationMatch.NotFound },
+            replyController = controller,
+            generalContext = context,
+        )
+
+        session.handle("¿Quién me escribió?")
+        session.handle("¿Qué dijo el segundo?")
+        val reply = session.handle("Respóndele que ya voy")
+
+        assertTrue(reply is WhatsAppVoiceOutcome.Prompt)
+        assertEquals("Carlos", session.pendingMessage?.recipient)
+    }
+
+    @Test fun `lista expirada no permite seleccionar por posicion`() {
+        var clock = 1_000L
+        val karen = conversationWithMessages("karen", "Karen", listOf("Hola"), 2_000)
+        val carlos = conversationWithMessages("carlos", "Carlos", listOf("Ya llegué"), 1_000)
+        val context = ConversationContextStore(ttlMillis = 100, now = { clock })
+        val session = WhatsAppVoiceSession(
+            conversations = { listOf(karen, carlos) },
+            generalContext = context,
+        )
+        session.handle("¿Quién me escribió?")
+        clock += 100
+
+        val outcome = session.handle("¿Qué dijo el segundo?") as WhatsAppVoiceOutcome.Completed
+
+        assertEquals("¿A cuál conversación te refieres?", outcome.speech)
     }
 
     @Test fun `parsea variantes naturales preservando literalmente el cuerpo`() {
@@ -160,6 +296,21 @@ class WhatsAppVoiceSessionTest {
                 900, "key", true,
             )
         }
+    }
+
+    companion object {
+        private fun conversationWithMessages(
+            id: String,
+            title: String,
+            texts: List<String>,
+            baseTimestamp: Long = 1_000,
+        ) = RecentConversation(
+            id, "com.whatsapp", title,
+            texts.mapIndexed { index, text ->
+                RecentMessage("$id-$index", "key-$id", "com.whatsapp", id, title, title, text, baseTimestamp + index, false, true, true, true)
+            }.sortedByDescending { it.timestamp },
+            baseTimestamp + texts.lastIndex, "key-$id", true,
+        )
     }
 
     private class FakeSource(var target: ReplyActionTarget?) : ReplyActionSource {

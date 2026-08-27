@@ -54,6 +54,12 @@ class WhatsAppMessagingTest {
     }
 
     @Test
+    fun `rechaza paquetes que no son WhatsApp`() {
+        assertFalse(WhatsAppNotificationParser.isWhatsApp("com.spotify.music"))
+        assertFalse(WhatsAppNotificationParser.isWhatsApp("com.google.android.youtube"))
+    }
+
+    @Test
     fun `repositorio deduplica historial repetido y acepta actualizaciones`() {
         val repository = repository()
         repository.upsert(parse(title = "Mamá", messages = listOf(message("Mamá", "Uno", 900))))
@@ -83,6 +89,17 @@ class WhatsAppMessagingTest {
 
         assertEquals(2, repository.conversations().size)
         assertTrue(repository.conversations().all { it.messages.size <= 2 })
+    }
+
+    @Test
+    fun `limita globalmente el historial a cincuenta mensajes`() {
+        val repository = RecentConversationRepository(maxMessagesPerConversation = 100, now = { 10_000 })
+        repository.upsert(parse(
+            title = "Karen",
+            messages = (1..60).map { message("Karen", "Mensaje $it", it.toLong()) },
+        ))
+
+        assertEquals(50, repository.recentMessages(100).size)
     }
 
     @Test

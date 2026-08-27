@@ -17,8 +17,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class InAppWakeWordController(
+internal class InAppWakeWordController(
     context: Context,
+    private val onScore: ((score: Float, timestampMs: Long) -> Unit)? = null,
+    private val mode: WakeWordRunMode = WakeWordRunMode.PRODUCTION,
     private val onDetected: () -> Unit,
 ) : WakeWordSession {
     private val appContext = context.applicationContext
@@ -29,6 +31,7 @@ class InAppWakeWordController(
     private var engine: WakeWordEngine? = null
     private var engineJob: Job? = null
     private var detectionJob: Job? = null
+    private var scoreJob: Job? = null
 
     override val isRunning: Boolean
         get() = engine != null
@@ -55,9 +58,16 @@ class InAppWakeWordController(
 
             engineJob = ownedEngineJob
             engine = newEngine
-            detectionJob = lifecycleScope.launch {
-                newEngine.detections.collect { detection ->
-                    if (activationGate.accept(detection.timestamp)) onDetected()
+            if (mode.activatesAssistant) {
+                detectionJob = lifecycleScope.launch {
+                    newEngine.detections.collect { detection ->
+                        if (activationGate.accept(detection.timestamp)) onDetected()
+                    }
+                }
+            }
+            scoreJob = onScore?.let { observer ->
+                lifecycleScope.launch {
+                    newEngine.scores.collect { score -> observer(score.score, score.timestamp) }
                 }
             }
 
@@ -66,6 +76,8 @@ class InAppWakeWordController(
             } catch (error: Throwable) {
                 detectionJob?.cancelAndJoin()
                 detectionJob = null
+                scoreJob?.cancelAndJoin()
+                scoreJob = null
                 ownedEngineJob.cancelAndJoin()
                 newEngine.release()
                 engineJob = null
@@ -83,6 +95,8 @@ class InAppWakeWordController(
             // Stop accepting detections before releasing the recording coroutine.
             detectionJob?.cancelAndJoin()
             detectionJob = null
+            scoreJob?.cancelAndJoin()
+            scoreJob = null
 
             currentEngine.stop()
 

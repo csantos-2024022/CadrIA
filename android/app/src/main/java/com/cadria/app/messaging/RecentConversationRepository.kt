@@ -3,6 +3,7 @@ package com.cadria.app.messaging
 class RecentConversationRepository(
     private val maxConversations: Int = 20,
     private val maxMessagesPerConversation: Int = 20,
+    private val maxMessagesTotal: Int = 50,
     private val retentionMillis: Long = 6 * 60 * 60 * 1000L,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -82,6 +83,16 @@ class RecentConversationRepository(
     private fun trimLocked() {
         val keep = conversations.values.sortedByDescending { it.lastUpdated }.take(maxConversations).map { it.id }.toSet()
         conversations.keys.retainAll(keep)
+        val messageIds = conversations.values.flatMap { it.messages }
+            .sortedByDescending { it.timestamp }
+            .take(maxMessagesTotal)
+            .map { it.id }
+            .toSet()
+        conversations.replaceAll { _, conversation ->
+            val messages = conversation.messages.filter { it.id in messageIds }
+            conversation.copy(messages = messages, lastUpdated = messages.maxOfOrNull { it.timestamp } ?: 0L)
+        }
+        conversations.entries.removeAll { it.value.messages.isEmpty() }
     }
 
     private fun snapshotLocked() = conversations.values.sortedByDescending { it.lastUpdated }

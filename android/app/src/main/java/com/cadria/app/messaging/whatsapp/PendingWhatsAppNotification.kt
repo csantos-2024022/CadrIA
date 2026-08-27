@@ -32,6 +32,7 @@ class PendingWhatsAppNotification(
             .setContentText(prepared.message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(prepared.message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(android.R.drawable.ic_menu_send, "Abrir y enviar", pendingIntent)

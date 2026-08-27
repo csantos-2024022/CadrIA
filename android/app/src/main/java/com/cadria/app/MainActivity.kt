@@ -47,6 +47,7 @@ import com.cadria.app.ui.theme.CadrIATheme
 import com.cadria.app.wakeword.WakeWordForegroundService
 import com.cadria.app.wakeword.InAppWakeWordController
 import com.cadria.app.wakeword.BackgroundWakeWordServiceClient
+import com.cadria.app.wakeword.WakeWordLabDialog
 import kotlinx.coroutines.launch
 import com.cadria.app.ui.controls.CadrIAControlSheet
 import com.cadria.app.ui.home.CadrIAHomeScreen
@@ -71,6 +72,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 
 data class ChatMessage(val text: String, val isUser: Boolean)
 
@@ -117,6 +119,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var showControls by remember { mutableStateOf(false) }
     var pendingPhoneAction by remember { mutableStateOf<DeviceAction?>(null) }
     var pendingPhonePermission by remember { mutableStateOf<String?>(null) }
+    var showWakeWordLab by remember { mutableStateOf(false) }
+    var wakeWordLabRequested by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -353,9 +357,9 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         if (activityVisible) backgroundServiceClient.setActivityVisible(true)
     }
 
-    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundServiceStatus) {
+    LaunchedEffect(wakeWordActive, activityVisible, isSpeaking, backgroundServiceStatus, showWakeWordLab) {
         voiceCoordinator.updateConditions(
-            wakeWordEnabled = wakeWordActive,
+            wakeWordEnabled = wakeWordActive && !showWakeWordLab,
             activityVisible = activityVisible,
             ttsSpeaking = isSpeaking,
             backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
@@ -450,6 +454,26 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) wakeWordActive = true }
 
+    val labPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) wakeWordLabRequested = true }
+
+    LaunchedEffect(wakeWordLabRequested) {
+        if (!wakeWordLabRequested) return@LaunchedEffect
+        if (backgroundActive) {
+            backgroundServiceClient.disable()
+            backgroundServiceClient.status.first { !it.ownsMicrophone }
+        }
+        voiceCoordinator.updateConditions(
+            wakeWordEnabled = false,
+            activityVisible = activityVisible,
+            ttsSpeaking = isSpeaking,
+            backgroundOwnsMicrophone = backgroundServiceStatus.ownsMicrophone,
+        ).join()
+        showWakeWordLab = true
+        wakeWordLabRequested = false
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) backgroundServiceClient.enable() }
@@ -511,6 +535,12 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         else wakeWordActive = !wakeWordActive
     }
 
+    fun openWakeWordLab() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) wakeWordLabRequested = true else labPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     fun toggleBackground() {
         val hasMicPermission = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
@@ -561,6 +591,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 onEmailClick = { send("Consulta mi correo") },
                 onCalendarClick = { send("Consulta mi calendario") },
                 onNotificationSettingsClick = { openNotificationAccessSettings(context) },
+                onWakeWordLabClick = { openWakeWordLab() },
             )
         },
     )
@@ -575,4 +606,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         voiceEnabled = voiceEnabled,
         onVoiceChange = { voiceEnabled = it },
     )
+
+    if (showWakeWordLab) {
+        WakeWordLabDialog(onDismiss = { showWakeWordLab = false })
+    }
 }

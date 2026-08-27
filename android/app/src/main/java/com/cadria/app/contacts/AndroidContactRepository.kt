@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 
-class AndroidContactRepository(private val context: Context) : ContactResolver {
+class AndroidContactRepository(private val context: Context) : ContactDirectory {
     override fun resolve(query: String, preferredLabel: String?): ContactResolution {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
             PackageManager.PERMISSION_GRANTED
@@ -14,6 +14,17 @@ class AndroidContactRepository(private val context: Context) : ContactResolver {
 
         return ContactMatcher.resolve(loadContacts(), query, preferredLabel)
     }
+
+    override fun search(query: String): ContactSearchResult {
+        if (!hasPermission()) return ContactSearchResult.PermissionRequired
+        return ContactSearchResult.Found(ContactMatcher.findCandidates(loadContacts(), query))
+    }
+
+    override fun contact(contactId: Long): ContactCandidate? =
+        if (hasPermission()) loadContacts().firstOrNull { it.contactId == contactId } else null
+
+    private fun hasPermission() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED
 
     private fun loadContacts(): List<ContactCandidate> {
         data class MutableContact(

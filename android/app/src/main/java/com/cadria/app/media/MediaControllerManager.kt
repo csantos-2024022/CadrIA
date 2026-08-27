@@ -7,8 +7,31 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import androidx.core.app.NotificationManagerCompat
 import com.cadria.app.notifications.CadrIANotificationListener
+import com.cadria.app.device.state.CurrentMediaState
 
 class MediaControllerManager(private val context: Context) {
+    fun currentState(): CurrentMediaState {
+        if (!hasSessionAccess()) return CurrentMediaState(null, null, null, false)
+        return runCatching {
+            val manager = context.getSystemService(MediaSessionManager::class.java)
+            val listener = ComponentName(context, CadrIANotificationListener::class.java)
+            val controllers = manager.getActiveSessions(listener)
+            val playing = controllers.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            val selected = when { playing.size == 1 -> playing.single(); playing.isEmpty() && controllers.size == 1 -> controllers.single(); else -> null }
+                ?: return CurrentMediaState(null, null, null, controllers.isNotEmpty())
+            val metadata = selected.metadata
+            val title = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+                ?: metadata?.description?.title?.toString()
+            val artist = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST)
+                ?: metadata?.description?.subtitle?.toString()
+            val isPlaying = when (selected.playbackState?.state) {
+                PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING -> true
+                PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED -> false
+                else -> null
+            }
+            CurrentMediaState(title, artist, isPlaying, true)
+        }.getOrDefault(CurrentMediaState(null, null, null, false))
+    }
     fun execute(command: MediaCommand): MediaActionResult {
         if (!hasSessionAccess()) {
             return MediaActionResult(

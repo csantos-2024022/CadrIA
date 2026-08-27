@@ -7,6 +7,13 @@ import com.cadria.app.device.DeviceActionExecutionMode
 import com.cadria.app.network.BackendClient
 import com.cadria.app.network.ChatResponse
 import com.cadria.app.network.DeviceAction
+import com.cadria.app.contacts.AndroidContactRepository
+import com.cadria.app.conversation.ContactConversationController
+import com.cadria.app.routines.RoutineSummaryController
+import com.cadria.app.apps.AppActionController
+import com.cadria.app.device.state.AndroidDeviceStateProvider
+import com.cadria.app.device.state.DeviceStateController
+import com.cadria.app.capabilities.CapabilityController
 
 enum class AssistantActionStatus {
     NOT_REQUESTED,
@@ -27,23 +34,35 @@ class AssistantTurnProcessor(
     private val sendMessage: suspend (String) -> Result<ChatResponse>,
     private val executeAction: (DeviceAction) -> DeviceActionResult,
     private val canExecuteAction: (DeviceAction) -> Boolean = { true },
+    private val processLocalTurn: suspend (String) -> ChatResponse? = { null },
 ) {
     companion object {
         fun create(
             context: Context,
             canExecuteAction: (DeviceAction) -> Boolean = { true },
             executionMode: DeviceActionExecutionMode = DeviceActionExecutionMode.DIRECT,
-        ): AssistantTurnProcessor = AssistantTurnProcessor(
+        ): AssistantTurnProcessor {
+            val localContacts = ContactConversationController(AndroidContactRepository(context))
+            val routines = RoutineSummaryController.create(context)
+            val deviceState = DeviceStateController(AndroidDeviceStateProvider(context))
+            val apps = AppActionController()
+            val capabilities = CapabilityController()
+            return AssistantTurnProcessor(
             sendMessage = BackendClient::sendMessage,
             executeAction = { DeviceActionExecutor.execute(context, it, executionMode) },
             canExecuteAction = canExecuteAction,
-        )
+            processLocalTurn = { message ->
+                routines.handle(message) ?: deviceState.handle(message) ?: apps.handle(message) ?: capabilities.handle(message) ?: localContacts.handle(message)
+            },
+            )
+        }
     }
 
     suspend fun process(message: String): Result<AssistantTurnResult> {
         val text = message.trim()
         if (text.isEmpty()) return Result.failure(IllegalArgumentException("La orden está vacía"))
 
+        processLocalTurn(text)?.let { return runCatching { processResponse(it) } }
         return sendMessage(text).mapCatching { response -> processResponse(response) }
     }
 

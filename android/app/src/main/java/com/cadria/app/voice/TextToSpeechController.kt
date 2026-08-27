@@ -60,7 +60,7 @@ class TextToSpeechController(
     }
 
     suspend fun speak(text: String): Result<Unit> {
-        val normalized = text.trim()
+        val normalized = TtsTextSanitizer.sanitize(text)
         if (normalized.isEmpty()) return Result.success(Unit)
         val initialization = withTimeoutOrNull(INITIALIZATION_TIMEOUT_MILLIS) {
             initialized.await()

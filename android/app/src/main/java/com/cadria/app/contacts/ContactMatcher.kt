@@ -6,9 +6,16 @@ object ContactMatcher {
         query: String,
         preferredLabel: String? = null,
     ): ContactResolution {
-        val normalizedQuery = ContactNormalizer.normalize(query)
-        if (normalizedQuery.isBlank()) return ContactResolution.NotFound
+        val matches = findCandidates(contacts, query)
+        if (matches.isEmpty()) return ContactResolution.NotFound
+        if (matches.size > 1) return ContactResolution.MultipleContacts(matches)
 
+        return resolvePhone(matches.single(), preferredLabel)
+    }
+
+    fun findCandidates(contacts: List<ContactCandidate>, query: String): List<ContactCandidate> {
+        val normalizedQuery = ContactNormalizer.normalize(query)
+        if (normalizedQuery.isBlank()) return emptyList()
         val ranked = contacts.mapNotNull { contact ->
             val names = buildList {
                 add(ContactNormalizer.normalize(contact.displayName))
@@ -17,7 +24,7 @@ object ContactMatcher {
             val score = names.maxOfOrNull { matchScore(it, normalizedQuery) } ?: 0
             score.takeIf { it > 0 }?.let { contact to it }
         }
-        if (ranked.isEmpty()) return ContactResolution.NotFound
+        if (ranked.isEmpty()) return emptyList()
 
         val bestScore = ranked.maxOf { it.second }
         val best = ranked.filter { it.second == bestScore }.map { it.first }.distinctBy { it.contactId }
@@ -28,9 +35,7 @@ object ContactMatcher {
         val related = if (exact) {
             ranked.filter { (_, score) -> score >= TOKENS }.map { it.first }.distinctBy { it.contactId }
         } else best
-        if (related.size > 1) return ContactResolution.MultipleContacts(related)
-
-        return resolvePhone(related.single(), preferredLabel)
+        return related.sortedWith(compareBy<ContactCandidate> { ContactNormalizer.normalize(it.displayName) }.thenBy { it.contactId })
     }
 
     private fun resolvePhone(contact: ContactCandidate, preferredLabel: String?): ContactResolution {

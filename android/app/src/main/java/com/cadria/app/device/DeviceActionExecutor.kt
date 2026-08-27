@@ -16,6 +16,9 @@ import com.cadria.app.media.MediaCommand
 import com.cadria.app.media.MediaControllerManager
 import com.cadria.app.media.youtubemusic.YouTubeMusicController
 import com.cadria.app.reminders.ReminderController
+import com.cadria.app.apps.SafeIntentLauncher
+import com.cadria.app.device.state.AndroidDeviceStateProvider
+import com.cadria.app.device.state.BluetoothState
 
 
 data class DeviceActionResult(
@@ -93,13 +96,16 @@ object DeviceActionExecutor {
     AudioManager.ADJUST_MUTE
 )
 
-            "OPEN_APP" -> {
-                val success = openApp(context, action.target)
+            "VOLUME_SET" -> setVolume(context, action.target)
 
-                DeviceActionResult(
-                    success = success
-                )
+            "GET_BLUETOOTH" -> when (val state = AndroidDeviceStateProvider(context).bluetooth()) {
+                is BluetoothState.Available -> DeviceActionResult(true, if (state.enabled) "Bluetooth está activado." else "Bluetooth está desactivado.")
+                BluetoothState.PermissionRequired -> DeviceActionResult(false, "Necesito permiso para consultar Bluetooth.", android.Manifest.permission.BLUETOOTH_CONNECT)
+                BluetoothState.Unavailable -> DeviceActionResult(false, "No pude consultar Bluetooth en este teléfono.")
             }
+
+            "OPEN_APP", "MAP_SEARCH", "MAP_NAVIGATE", "YOUTUBE_SEARCH", "OPEN_URL", "OPEN_SETTINGS", "OPEN_SYSTEM_PANEL" ->
+                SafeIntentLauncher(context).execute(action, mode)
 
             "GET_BATTERY" -> {
                 getBatteryLevel(context)
@@ -266,3 +272,13 @@ object DeviceActionExecutor {
     )
 }
 }
+
+    private fun setVolume(context: Context, raw: String?): DeviceActionResult = runCatching {
+        val percentage = raw?.toIntOrNull()?.coerceIn(0, 100)
+            ?: return DeviceActionResult(false, "El porcentaje de volumen no es válido.")
+        val audio = context.getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val value = kotlin.math.round(max * percentage / 100.0).toInt().coerceIn(0, max)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, value, AudioManager.FLAG_SHOW_UI)
+        DeviceActionResult(true, "El volumen multimedia quedó aproximadamente al $percentage%.")
+    }.getOrElse { DeviceActionResult(false, "No pude ajustar el volumen multimedia.") }

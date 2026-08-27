@@ -47,6 +47,7 @@ fun SettingsScreen(
     onEmailClick: () -> Unit,
     onCalendarClick: () -> Unit,
     onNotificationSettingsClick: () -> Unit,
+    onWakeWordLabClick: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(BackgroundGradient).statusBarsPadding().navigationBarsPadding(),
@@ -76,6 +77,7 @@ fun SettingsScreen(
         item {
             SettingsGroup("SISTEMA") {
                 SettingAction("Permisos de notificaciones", "Administrar acceso del dispositivo", onNotificationSettingsClick)
+                SettingAction("Wake Word Lab", "Diagnóstico pasivo temporal", onWakeWordLabClick)
                 SettingInfo("Estado", "Asistente conectado", "ACTIVA")
             }
         }

@@ -44,7 +44,9 @@ object WhatsAppNotificationParser {
             @Suppress("DEPRECATION")
             extras.getParcelableArray(Notification.EXTRA_MESSAGES)
         }
-        val styleMessages = parcelables?.let(Notification.MessagingStyle.Message::getMessagesFromBundleArray).orEmpty()
+        val styleMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            parcelables?.let(Notification.MessagingStyle.Message::getMessagesFromBundleArray).orEmpty()
+        } else emptyList()
         val messages = styleMessages.mapNotNull { message ->
             val content = message.text?.toString()?.trim().orEmpty()
             if (content.isBlank()) null else WhatsAppMessageSnapshot(

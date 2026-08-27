@@ -10,6 +10,8 @@ import com.cadria.app.contacts.AndroidContactRepository
 import com.cadria.app.contacts.ContactResolution
 import com.cadria.app.device.DeviceActionResult
 import com.cadria.app.network.DeviceAction
+import com.cadria.app.conversation.ConversationContextServices
+import com.cadria.app.conversation.ConversationContextStore
 
 enum class CallExecutionMode { DIRECT, BACKGROUND_NOTIFICATION }
 
@@ -17,6 +19,7 @@ class CallController(
     private val context: Context,
     private val contacts: AndroidContactRepository = AndroidContactRepository(context),
     private val notifications: PendingCallNotification = PendingCallNotification(context),
+    private val conversationContext: ConversationContextStore = ConversationContextServices.store,
 ) {
     fun execute(action: DeviceAction, mode: CallExecutionMode): DeviceActionResult = runCatching {
         when (action.type) {
@@ -40,30 +43,29 @@ class CallController(
                 "Necesito permiso para acceder a tus contactos.",
             )
             ContactResolution.NotFound -> DeviceActionResult(false, "No encontré un contacto llamado $query.")
-            is ContactResolution.MultipleContacts -> DeviceActionResult(
-                false,
-                "Encontré varios contactos llamados $query.",
-            )
+            is ContactResolution.MultipleContacts -> {
+                conversationContext.rememberCandidates(resolution.contacts, "CALL")
+                DeviceActionResult(false, "Encontré ${resolution.contacts.size} contactos llamados $query.")
+            }
             is ContactResolution.MultipleNumbers -> {
+                conversationContext.select(resolution.contact, action = "CALL")
                 val labels = resolution.phones.map { it.label.lowercase() }.distinct().joinToString(" o ")
                 DeviceActionResult(
                     false,
                     "${resolution.contact.displayName} tiene varios números. ¿Quieres $labels?",
                 )
             }
-            is ContactResolution.Found -> placeOrOfferCall(
-                action = action,
-                mode = mode,
-                displayName = resolution.contact.displayName,
-                number = resolution.phone.number,
-            )
+            is ContactResolution.Found -> {
+                conversationContext.select(resolution.contact, resolution.phone, "CALL")
+                placeOrOfferCall(action, mode, resolution.contact.displayName, resolution.phone.number)
+            }
         }
     }
 
     private fun callNumber(action: DeviceAction, mode: CallExecutionMode): DeviceActionResult {
         val number = PhoneNumberNormalizer.normalize(action.number ?: action.target)
             ?: return DeviceActionResult(false, "El número indicado no es válido.")
-        return placeOrOfferCall(action, mode, number, number)
+        return placeOrOfferCall(action, mode, action.query?.takeIf { it.isNotBlank() } ?: number, number)
     }
 
     private fun placeOrOfferCall(

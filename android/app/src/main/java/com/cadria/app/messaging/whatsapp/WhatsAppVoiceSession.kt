@@ -3,6 +3,10 @@ package com.cadria.app.messaging.whatsapp
 import com.cadria.app.messaging.ConversationMatch
 import com.cadria.app.messaging.MessagingStore
 import com.cadria.app.messaging.RecentConversation
+import com.cadria.app.contacts.ContactNormalizer
+import com.cadria.app.conversation.ConversationContextServices
+import com.cadria.app.conversation.ConversationContextStore
+import com.cadria.app.notifications.NotificationAccessStatus
 import java.util.UUID
 
 enum class PendingMessageState { PREPARED, AWAITING_CONFIRMATION, SENDING, SENT, CANCELED, EXPIRED, FAILED }
@@ -40,6 +44,8 @@ class WhatsAppVoiceSession(
     private val now: () -> Long = System::currentTimeMillis,
     private val ttlMillis: Long = 90_000L,
     private val contextTtlMillis: Long = 180_000L,
+    private val generalContext: ConversationContextStore = ConversationContextStore(),
+    private val notificationAccessAvailable: () -> Boolean = { true },
 ) {
     private val lock = Any()
     private var pending: PendingMessage? = null
@@ -65,8 +71,16 @@ class WhatsAppVoiceSession(
             null -> WhatsAppVoiceOutcome.NotHandled
             is WhatsAppVoiceCommand.Reply -> prepareReplyLocked(command)
             is WhatsAppVoiceCommand.NewMessage -> prepareNewMessageLocked(command, newMessages)
+            is WhatsAppVoiceCommand.NewMessageToReference -> prepareReferencedMessageLocked(command, newMessages)
             is WhatsAppVoiceCommand.ReadConversation -> readConversationLocked(command.target)
             WhatsAppVoiceCommand.ReadRecent -> readRecentLocked()
+            WhatsAppVoiceCommand.ListRecentSenders -> listRecentSendersLocked()
+            WhatsAppVoiceCommand.Summary -> summaryLocked()
+            WhatsAppVoiceCommand.Count -> countLocked()
+            WhatsAppVoiceCommand.Important -> importantLocked()
+            WhatsAppVoiceCommand.MissedCalls -> WhatsAppVoiceOutcome.Completed(
+                "No tengo información fiable sobre llamadas perdidas disponible.",
+            )
         }
     }
 
@@ -92,6 +106,31 @@ class WhatsAppVoiceSession(
         }
     }
 
+    private fun prepareReferencedMessageLocked(
+        command: WhatsAppVoiceCommand.NewMessageToReference,
+        controller: NewWhatsAppMessageController?,
+    ): WhatsAppVoiceOutcome {
+        if (controller == null) return WhatsAppVoiceOutcome.Completed("No puedo preparar WhatsApp en este momento.")
+        val current = generalContext.current()
+        val selected = current?.selectedContact
+            ?: return WhatsAppVoiceOutcome.Completed("¿A quién quieres enviarle el WhatsApp?")
+        val phone = current.selectedPhone ?: selected.phones.singleOrNull()
+            ?: return WhatsAppVoiceOutcome.Completed("${selected.displayName} tiene varios números. ¿Cuál quieres usar?")
+        return when (val result = controller.prepareResolved(selected, phone, command.message)) {
+            is NewWhatsAppPreparation.Error -> WhatsAppVoiceOutcome.Completed(result.speech)
+            is NewWhatsAppPreparation.Ready -> {
+                val timestamp = now()
+                val prepared = result.message
+                pending = PendingMessage(
+                    UUID.randomUUID().toString(), "new:${prepared.phoneDigits}", "new", prepared.recipient,
+                    prepared.message, timestamp, timestamp + ttlMillis,
+                    PendingMessageState.AWAITING_CONFIRMATION, null, prepared,
+                )
+                WhatsAppVoiceOutcome.Prompt("Voy a preparar un WhatsApp para ${prepared.recipient}: ${prepared.message}. ¿Continuar?")
+            }
+        }
+    }
+
     fun cancel() = synchronized(lock) {
         pending = pending?.copy(state = PendingMessageState.CANCELED)
         pending = null
@@ -102,8 +141,11 @@ class WhatsAppVoiceSession(
     }
 
     private fun prepareReplyLocked(command: WhatsAppVoiceCommand.Reply): WhatsAppVoiceOutcome {
+        if (command.target != null && ordinalIndex(ContactNormalizer.normalize(command.target)) != null &&
+            generalContext.current()?.recentConversationIds.isNullOrEmpty()
+        ) return WhatsAppVoiceOutcome.Completed("¿A cuál conversación te refieres?")
         val conversation = if (command.target != null) {
-            when (val result = match(command.target)) {
+            when (val result = resolveConversationLocked(command.target)) {
                 is ConversationMatch.Found -> result.conversation
                 is ConversationMatch.Ambiguous -> return WhatsAppVoiceOutcome.Completed("Encontré más de una conversación. ¿Con quién quieres responder?")
                 ConversationMatch.NotFound -> return WhatsAppVoiceOutcome.Completed("No encontré una conversación activa con ${command.target}.")
@@ -167,37 +209,144 @@ class WhatsAppVoiceSession(
         }
     }
 
-    private fun readConversationLocked(target: String): WhatsAppVoiceOutcome = when (val result = match(target)) {
-        is ConversationMatch.Ambiguous -> WhatsAppVoiceOutcome.Completed("Encontré más de una conversación.")
-        ConversationMatch.NotFound -> WhatsAppVoiceOutcome.Completed("No encontré mensajes recientes de $target.")
+    private fun readConversationLocked(target: String): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
+        if (ordinalIndex(ContactNormalizer.normalize(target)) != null &&
+            generalContext.current()?.recentConversationIds.isNullOrEmpty()
+        ) return WhatsAppVoiceOutcome.Completed("¿A cuál conversación te refieres?")
+        return when (val result = resolveConversationLocked(target)) {
+        is ConversationMatch.Ambiguous -> WhatsAppVoiceOutcome.Completed("Encontré más de una conversación. ¿De quién quieres que lea los mensajes?")
+        ConversationMatch.NotFound -> WhatsAppVoiceOutcome.Completed(
+            if (conversations().isEmpty()) NO_RECENT_MESSAGES else "No encontré mensajes recientes de $target.",
+        )
         is ConversationMatch.Found -> {
-            val message = result.conversation.messages.maxByOrNull { it.timestamp }
-                ?: return WhatsAppVoiceOutcome.Completed("No encontré mensajes recientes de $target.")
+            val messages = result.conversation.messages.sortedByDescending { it.timestamp }.take(3).reversed()
+            if (messages.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
             val timestamp = now()
             result.conversation.activeNotificationKey?.let {
                 context = ConversationContext(result.conversation.id, it, timestamp + contextTtlMillis)
             }
-            WhatsAppVoiceOutcome.Completed("${result.conversation.title ?: target} escribió: ${message.text}.")
+            generalContext.rememberPerson(result.conversation.title ?: target)
+            generalContext.selectConversation(result.conversation.id, result.conversation.title ?: target, "READ_MESSAGES")
+            val remaining = (result.conversation.messages.size - messages.size).coerceAtLeast(0)
+            val suffix = when (remaining) {
+                0 -> ""
+                1 -> " Tienes otro mensaje de ${result.conversation.title ?: target}."
+                else -> " Tienes otros $remaining mensajes de ${result.conversation.title ?: target}."
+            }
+            WhatsAppVoiceOutcome.Completed(
+                "${result.conversation.title ?: target} te escribió: ${messages.joinToString(" ") { safeText(it.text) }}.$suffix",
+            )
+        }
         }
     }
 
     private fun readRecentLocked(): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
         val recent = conversations().flatMap { conversation ->
             conversation.messages.take(1).map { conversation to it }
-        }.sortedByDescending { it.second.timestamp }.take(3)
-        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed("No encontré mensajes recientes.")
+        }.sortedByDescending { it.second.timestamp }.take(5)
+        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
+        generalContext.rememberConversations(recent.map { it.first.id }, "READ_RECENT_MESSAGES")
         return WhatsAppVoiceOutcome.Completed(recent.joinToString(" ") { (conversation, message) ->
-            "${conversation.title ?: "Una conversación"} escribió: ${message.text}."
+            "${conversation.title ?: "Una conversación"}: ${safeGeneralText(message.text)}."
         })
     }
+
+    private fun listRecentSendersLocked(): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
+        val recent = conversations()
+            .filter { it.messages.isNotEmpty() }
+            .sortedByDescending { it.lastUpdated }
+            .distinctBy { ContactNormalizer.normalize(it.title.orEmpty()) }
+        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
+        generalContext.rememberConversations(recent.take(5).map { it.id }, "LIST_RECENT_SENDERS")
+        val senders = recent.take(5).map { it.title?.trim()?.takeIf(String::isNotEmpty) ?: "una conversación" }
+        val names = when (senders.size) {
+            1 -> senders.single()
+            2 -> senders.joinToString(" y ")
+            else -> senders.dropLast(1).joinToString(", ") + " y " + senders.last()
+        }
+        val remaining = (recent.size - senders.size).coerceAtLeast(0)
+        val suffix = if (remaining > 0) " También tienes mensajes de otras $remaining personas." else ""
+        return WhatsAppVoiceOutcome.Completed(if (senders.size == 1) "Te escribió $names.$suffix" else "Te escribieron $names.$suffix")
+    }
+
+    private fun summaryLocked(): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
+        val recent = conversations().filter { it.messages.isNotEmpty() }.sortedByDescending { it.lastUpdated }
+        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
+        val count = recent.sumOf { it.messages.size }
+        val people = recent.take(5).joinToString(", ") { it.title ?: "una conversación" }
+        generalContext.rememberConversations(recent.take(5).map { it.id }, "MESSAGE_SUMMARY")
+        return WhatsAppVoiceOutcome.Completed("Tienes $count mensajes recientes de ${recent.size} conversaciones: $people.")
+    }
+
+    private fun countLocked(): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
+        val recent = conversations().filter { it.messages.isNotEmpty() }
+        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
+        return WhatsAppVoiceOutcome.Completed("Tienes ${recent.sumOf { it.messages.size }} mensajes recientes en ${recent.size} conversaciones.")
+    }
+
+    private fun importantLocked(): WhatsAppVoiceOutcome {
+        unavailableLocked()?.let { return it }
+        val recent = conversations().filter { it.messages.isNotEmpty() }
+        if (recent.isEmpty()) return WhatsAppVoiceOutcome.Completed(NO_RECENT_MESSAGES)
+        return WhatsAppVoiceOutcome.Completed(
+            "No puedo determinar con seguridad cuáles son importantes, pero tienes ${recent.sumOf { it.messages.size }} mensajes de ${recent.size} conversaciones.",
+        )
+    }
+
+    private fun resolveConversationLocked(target: String): ConversationMatch {
+        val ordinal = ordinalIndex(ContactNormalizer.normalize(target))
+        if (ordinal == null) return match(target)
+        val ids = generalContext.current()?.recentConversationIds.orEmpty()
+        if (ordinal !in ids.indices) return ConversationMatch.NotFound
+        val conversation = conversations().singleOrNull { it.id == ids[ordinal] } ?: return ConversationMatch.NotFound
+        return ConversationMatch.Found(conversation)
+    }
+
+    private fun ordinalIndex(value: String): Int? = when (value) {
+        "el primero", "la primera", "al primero", "a la primera", "primero", "primera" -> 0
+        "el segundo", "la segunda", "al segundo", "a la segunda", "segundo", "segunda" -> 1
+        "el tercero", "la tercera", "al tercero", "a la tercera", "tercero", "tercera" -> 2
+        "el ultimo", "la ultima", "al ultimo", "a la ultima", "ultimo", "ultima" ->
+            generalContext.current()?.recentConversationIds?.lastIndex
+        else -> null
+    }
+
+    private fun unavailableLocked(): WhatsAppVoiceOutcome.Completed? =
+        if (conversations().isEmpty() && !notificationAccessAvailable()) {
+            WhatsAppVoiceOutcome.Completed("CadrIA necesita acceso a notificaciones para decirte quién te escribió.")
+        } else null
+
+    private fun safeGeneralText(text: String): String {
+        val otp = Regex("(?:codigo|code|otp|verificacion).{0,20}\\b\\d{4,8}\\b", RegexOption.IGNORE_CASE)
+        return if (otp.containsMatchIn(text)) "Tienes un mensaje de verificación" else safeText(text)
+    }
+
+    private fun safeText(text: String): String = text
+        .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "un enlace")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(MAX_SPOKEN_MESSAGE_CHARS)
 
     private fun expireContextLocked() {
         if (context?.expiresAt?.let { it <= now() } == true) context = null
     }
 
     private data class ConversationContext(val conversationId: String, val notificationKey: String, val expiresAt: Long)
+
+    private companion object {
+        const val NO_RECENT_MESSAGES = "No tengo mensajes recientes disponibles."
+        const val MAX_SPOKEN_MESSAGE_CHARS = 240
+    }
 }
 
 object WhatsAppVoiceServices {
-    val session = WhatsAppVoiceSession()
+    val session = WhatsAppVoiceSession(
+        generalContext = ConversationContextServices.store,
+        notificationAccessAvailable = NotificationAccessStatus::isConnected,
+    )
 }

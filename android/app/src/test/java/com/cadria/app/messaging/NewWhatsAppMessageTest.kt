@@ -12,6 +12,7 @@ import com.cadria.app.messaging.whatsapp.WhatsAppVoiceCommand
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceCommandParser
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
 import com.cadria.app.messaging.whatsapp.WhatsAppVoiceSession
+import com.cadria.app.conversation.ConversationContextStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,6 +46,35 @@ class NewWhatsAppMessageTest {
             WhatsAppVoiceCommand.NewMessage("Carlos", "trabajo", "voy tarde"),
             WhatsAppVoiceCommandParser.parse("Escríbele a Carlos al trabajo que voy tarde"),
         )
+    }
+
+    @Test fun `mensaje pronominal reutiliza contacto temporal y conserva confirmacion`() {
+        val selected = contact()
+        val context = ConversationContextStore().apply { select(selected, selected.phones.single()) }
+        val session = WhatsAppVoiceSession(
+            conversations = { emptyList() },
+            now = { 1_000L },
+            generalContext = context,
+        )
+        val messages = controller(ContactResolution.Found(selected, selected.phones.single()))
+
+        assertEquals(
+            WhatsAppVoiceCommand.NewMessageToReference("ya voy"),
+            WhatsAppVoiceCommandParser.parse("Mejor mándale un WhatsApp diciendo que ya voy"),
+        )
+        assertTrue(session.handle("Mejor mándale un WhatsApp diciendo que ya voy", messages) is WhatsAppVoiceOutcome.Prompt)
+        val confirmed = session.handle("sí", messages) as WhatsAppVoiceOutcome.NewMessageConfirmed
+        assertEquals("Mamá ❤️", confirmed.prepared.recipient)
+        assertEquals("ya voy", confirmed.prepared.message)
+    }
+
+    @Test fun `mensaje pronominal sin contexto pide destinatario`() {
+        val session = WhatsAppVoiceSession(conversations = { emptyList() }, generalContext = ConversationContextStore())
+        val outcome = session.handle(
+            "Mándale un WhatsApp diciendo que ya voy",
+            controller(ContactResolution.NotFound),
+        ) as WhatsAppVoiceOutcome.Completed
+        assertEquals("¿A quién quieres enviarle el WhatsApp?", outcome.speech)
     }
 
     @Test fun `prepara contacto con e164 normalizado y conserva unicode`() {

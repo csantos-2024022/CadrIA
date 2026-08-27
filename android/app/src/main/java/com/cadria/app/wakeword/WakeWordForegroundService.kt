@@ -79,7 +79,6 @@ class WakeWordForegroundService : Service() {
     private val assistantTurnProcessor by lazy {
         AssistantTurnProcessor.create(
             context = this,
-            canExecuteAction = { action -> action.type != "OPEN_APP" },
             executionMode = DeviceActionExecutionMode.BACKGROUND_NOTIFICATION,
         )
     }

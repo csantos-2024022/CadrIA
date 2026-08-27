@@ -25,3 +25,13 @@ sealed interface ContactResolution {
 fun interface ContactResolver {
     fun resolve(query: String, preferredLabel: String?): ContactResolution
 }
+
+sealed interface ContactSearchResult {
+    data class Found(val contacts: List<ContactCandidate>) : ContactSearchResult
+    data object PermissionRequired : ContactSearchResult
+}
+
+interface ContactDirectory : ContactResolver {
+    fun search(query: String): ContactSearchResult
+    fun contact(contactId: Long): ContactCandidate?
+}
