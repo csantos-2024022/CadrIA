@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import com.cadria.app.memory.MemoryItem
+import com.cadria.app.BuildConfig
 
 data class DeviceAction(
     val type: String,
@@ -31,7 +32,7 @@ data class ChatResponse(
 
 object BackendClient {
 
-    private const val BASE_URL = "http://192.168.0.7:3000"
+    private val BASE_URL: String get() = BuildConfig.BACKEND_URL.trimEnd('/')
 
     suspend fun listMemories(): Result<List<MemoryItem>> = memoryRequest("/memory", "GET").mapCatching { json ->
         val array = json.getJSONArray("memories")
@@ -62,10 +63,12 @@ object BackendClient {
                 val connection = URL("$BASE_URL$path").openConnection() as HttpURLConnection
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 15_000
-                configureJsonRequest(connection, method, body != null)
-                if (body != null) {
-                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                }
+                connection.addCadriaAuthorization()
+                configureAndWriteJsonRequest(
+                    connection = connection,
+                    method = method,
+                    body = body?.toString()?.toByteArray(Charsets.UTF_8),
+                )
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val response = stream.bufferedReader().readText()
@@ -90,6 +93,7 @@ object BackendClient {
                     URL("$BASE_URL/health").openConnection() as HttpURLConnection
 
                 connection.requestMethod = "GET"
+                connection.addCadriaAuthorization()
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
 
@@ -124,6 +128,7 @@ object BackendClient {
 
                 connection.requestMethod = "POST"
                 connection.doOutput = true
+                connection.addCadriaAuthorization()
 
                 connection.setRequestProperty(
                     "Content-Type",
@@ -217,70 +222,6 @@ object BackendClient {
             }
         }
 
-    suspend fun syncNotifications(
-        notifications: List<JSONObject>
-    ): Result<String> =
-        withContext(Dispatchers.IO) {
-
-            try {
-                val connection =
-                    URL("$BASE_URL/notifications/sync")
-                        .openConnection() as HttpURLConnection
-
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                )
-
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-
-                val body = JSONObject().apply {
-                    put(
-                        "notifications",
-                        org.json.JSONArray(notifications)
-                    )
-                }.toString()
-
-                connection.outputStream.use { output ->
-                    output.write(
-                        body.toByteArray(
-                            Charsets.UTF_8
-                        )
-                    )
-                }
-
-                val code = connection.responseCode
-
-                val stream =
-                    if (code in 200..299)
-                        connection.inputStream
-                    else
-                        connection.errorStream
-
-                val responseText =
-                    stream.bufferedReader().readText()
-
-                connection.disconnect()
-
-                if (code == 200) {
-                    Result.success(responseText)
-                } else {
-                    Result.failure(
-                        Exception(
-                            "HTTP $code: $responseText"
-                        )
-                    )
-                }
-
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
     suspend fun exchangeGoogleAuthCode(
         code: String
     ): Result<String> =
@@ -293,6 +234,7 @@ object BackendClient {
 
                 connection.requestMethod = "POST"
                 connection.doOutput = true
+                connection.addCadriaAuthorization()
 
                 connection.setRequestProperty(
                     "Content-Type",
@@ -346,15 +288,24 @@ object BackendClient {
         }
 }
 
-internal fun configureJsonRequest(
+private fun HttpURLConnection.addCadriaAuthorization() = configureCadriaAuthorization(this, BuildConfig.APP_TOKEN)
+
+internal fun configureCadriaAuthorization(connection: HttpURLConnection, configuredToken: String) {
+    configuredToken.takeIf { it.isNotBlank() }?.let { token ->
+        connection.setRequestProperty("Authorization", "Bearer $token")
+    }
+}
+
+internal fun configureAndWriteJsonRequest(
     connection: HttpURLConnection,
     method: String,
-    hasBody: Boolean,
+    body: ByteArray?,
 ) {
     connection.requestMethod = method
-    if (hasBody) {
-        connection.doOutput = true
+    connection.doOutput = body != null
+    if (body != null) {
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        connection.outputStream.use { it.write(body) }
     }
 }
 

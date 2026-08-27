@@ -8,6 +8,7 @@ import java.util.Locale
 
 object CrashLogger {
     fun install(context: Context) {
+        if (!BuildConfig.DEBUG) return
         val appContext = context.applicationContext
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
 

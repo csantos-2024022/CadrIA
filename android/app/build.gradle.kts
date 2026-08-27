@@ -3,6 +3,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+fun quotedBuildConfig(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+val configuredBackendUrl = providers.gradleProperty("CADRIA_BACKEND_URL")
+    .orElse(providers.environmentVariable("CADRIA_BACKEND_URL"))
+val configuredAppToken = providers.gradleProperty("CADRIA_APP_TOKEN")
+    .orElse(providers.environmentVariable("CADRIA_APP_TOKEN"))
+
 android {
     namespace = "com.cadria.app"
     compileSdk {
@@ -22,7 +29,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "BACKEND_URL", quotedBuildConfig(configuredBackendUrl.getOrElse("http://192.168.0.7:3000")))
+            buildConfigField("String", "APP_TOKEN", quotedBuildConfig(configuredAppToken.getOrElse("")))
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+        }
         release {
+            buildConfigField("String", "BACKEND_URL", quotedBuildConfig(configuredBackendUrl.getOrElse("")))
+            buildConfigField("String", "APP_TOKEN", quotedBuildConfig(configuredAppToken.getOrElse("")))
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
             optimization {
                 enable = false
             }
@@ -34,6 +49,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

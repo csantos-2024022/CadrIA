@@ -30,7 +30,7 @@ export async function notificationRoutes(app: FastifyInstance) {
       }
       return { saved: parsed.data.notifications.length };
     } catch (err) {
-      request.log.error(err);
+      request.log.warn("No se pudieron consultar notificaciones");
       return reply.status(500).send({ error: "Error al guardar notificaciones." });
     }
   });

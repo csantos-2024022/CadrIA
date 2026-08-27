@@ -26,6 +26,7 @@ export async function exchangeCodeForTokens(code: string): Promise<TokenResponse
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params,
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!response.ok) {
@@ -49,6 +50,7 @@ export async function refreshAccessToken(refreshToken: string): Promise<TokenRes
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params,
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!response.ok) {

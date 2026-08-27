@@ -8,9 +8,9 @@ roadmap V0.0 → V1.0, seguridad, costos).
 
 ## Estado actual
 
-V0.1 — backend mínimo funcional: servidor Fastify, endpoint `/health`,
-endpoint `/chat` con un agente de un solo paso, proveedores de IA intercambiables
-(Gemini por defecto, Anthropic disponible), primera Tool (`getTime`).
+CadrIA V1 funcional, en preparación para deployment. Incluye voz foreground/background,
+routing local-first, acciones Android, memoria, búsqueda web, Google Calendar y Gmail.
+Las instrucciones de seguridad y provisioning están en `docs/PRE_DEPLOY.md`.
 
 ## Cómo levantar el backend
 
@@ -25,7 +25,8 @@ Consigue tu API key gratuita de Gemini en https://aistudio.google.com/apikey
 
 ```
 AI_PROVIDER=gemini
-GEMINI_API_KEY=AIza-tu-clave-aqui
+GEMINI_API_KEY=tu_clave_privada
+CADRIA_APP_TOKEN=un_token_aleatorio_largo
 ```
 
 Luego:
@@ -44,6 +45,7 @@ Prueba rápida:
 curl http://localhost:3000/health
 
 curl -X POST http://localhost:3000/chat \
+  -H "Authorization: Bearer $CADRIA_APP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"message": "¿Qué hora es?"}'
 ```
@@ -58,19 +60,16 @@ funciona de punta a punta.
 npm test
 ```
 
-## Siguiente paso (V0.2)
+## Siguiente paso
 
-- Formalizar el manejo de `tool_result` nativo del SDK de Anthropic (hoy es un
-  stub simplificado en `agent.ts`, ver comentario en el archivo).
-- Agregar validación de entrada con un schema (ej. zod) en `/chat`.
-- Conectar PostgreSQL (`database/`) para persistencia de memoria explícita.
-- Empezar la app Android (`android/`) apuntando a este backend en local.
+Deployment final: backend HTTPS, PostgreSQL producción, OAuth de producción,
+provisioning Android, build firmado y prueba real únicamente con datos móviles.
 
 ## Estructura
 
 ```
 CADRIA/
-├── android/        # App Kotlin (aún no iniciada)
+├── android/        # App Android nativa Kotlin/Compose
 ├── backend/         # Backend Node.js + TypeScript + Fastify
 ├── database/         # Migraciones / esquema PostgreSQL
 ├── docs/              # Documento de especificación

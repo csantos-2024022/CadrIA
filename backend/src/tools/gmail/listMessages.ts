@@ -30,7 +30,7 @@ export async function listMessages(input: { maxResults?: number; query?: string 
 
   const listResponse = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+    { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }
   );
 
   if (!listResponse.ok) {
@@ -46,7 +46,7 @@ export async function listMessages(input: { maxResults?: number; query?: string 
     messageIds.map(async (id) => {
       const msgResponse = await fetch(
         `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
+        { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }
       );
       if (!msgResponse.ok) return null;
       const msgData = await msgResponse.json();

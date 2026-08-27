@@ -9,7 +9,8 @@ const PORT = Number(process.env.PORT ?? 3000);
 async function main() {
   try {
     await runMigrations();
-  } catch {
+  } catch (error) {
+    if (process.env.NODE_ENV === "production") throw error;
     console.warn("No se pudieron aplicar las migraciones de PostgreSQL.");
   }
   // El proveedor activo se elige por AI_PROVIDER en .env (gemini | anthropic).
@@ -25,6 +26,7 @@ async function main() {
   // en la primera petición que la necesite.
   const dbOk = await checkDatabaseConnection();
   if (!dbOk) {
+    if (process.env.NODE_ENV === "production") throw new Error("DATABASE_UNAVAILABLE");
     app.log.warn(
       "No se pudo conectar a PostgreSQL. ¿Corriste 'docker compose up -d'?"
     );
@@ -33,10 +35,24 @@ async function main() {
   try {
     await app.listen({ port: PORT, host: "0.0.0.0" });
     app.log.info(`CadrIA backend escuchando en el puerto ${PORT}`);
+    let closing = false;
+    const shutdown = async (signal: string) => {
+      if (closing) return;
+      closing = true;
+      app.log.info({ signal }, "Cerrando CadrIA backend");
+      await app.close();
+      const { pool } = await import("./database/index.js");
+      await pool.end();
+    };
+    process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+    process.once("SIGINT", () => { void shutdown("SIGINT"); });
   } catch (err) {
     app.log.error(err);
     process.exit(1);
   }
 }
 
-main();
+main().catch(() => {
+  console.error("CadrIA backend no pudo iniciar.");
+  process.exitCode = 1;
+});

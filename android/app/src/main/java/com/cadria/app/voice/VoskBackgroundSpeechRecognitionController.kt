@@ -164,6 +164,9 @@ class VoskBackgroundSpeechRecognitionController(
     }
 
     private fun createAudioRecord(): AudioRecord {
+        check(ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            "Permiso de micrófono no disponible"
+        }
         val minimum = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,

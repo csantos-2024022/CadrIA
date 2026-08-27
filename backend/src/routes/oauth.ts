@@ -30,7 +30,7 @@ export async function oauthRoutes(app: FastifyInstance) {
 
       return { connected: true, scope: tokens.scope };
     } catch (err) {
-      request.log.error(err);
+      request.log.warn("Falló la autorización de Google");
       return reply.status(500).send({ error: "Error autorizando con Google." });
     }
   });
