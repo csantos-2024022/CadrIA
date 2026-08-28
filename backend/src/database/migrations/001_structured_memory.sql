@@ -1,3 +1,13 @@
+-- Las instalaciones antiguas ya tienen esta tabla. En una base de produccion
+-- vacia, la creamos con el esquema legado minimo para que la misma migracion
+-- pueda completar la conversion estructurada de forma idempotente.
+CREATE TABLE IF NOT EXISTS memory_entries (
+  id SERIAL PRIMARY KEY,
+  content TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
 ALTER TABLE memory_entries ADD COLUMN IF NOT EXISTS scope VARCHAR(100);
 ALTER TABLE memory_entries ADD COLUMN IF NOT EXISTS key VARCHAR(120);
 ALTER TABLE memory_entries ADD COLUMN IF NOT EXISTS normalized_key VARCHAR(120);
