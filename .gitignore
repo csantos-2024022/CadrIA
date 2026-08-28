@@ -10,6 +10,7 @@ dist/
 # Android
 android/.gradle/
 android/local.properties
+android/cadria-release.properties
 android/*.iml
 android/.idea/
 android/build/

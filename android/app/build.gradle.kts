@@ -1,14 +1,65 @@
+import java.io.File
+import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
+abstract class ValidateCadriaReleaseConfig : DefaultTask() {
+    @get:Internal abstract val backendUrl: Property<String>
+    @get:Internal abstract val appToken: Property<String>
+    @get:Internal abstract val keystorePath: Property<String>
+    @get:Internal abstract val keystorePassword: Property<String>
+    @get:Internal abstract val signingKeyAlias: Property<String>
+    @get:Internal abstract val signingKeyPassword: Property<String>
+
+    @TaskAction
+    fun validate() {
+        val productionUrl = backendUrl.orNull?.trim().orEmpty()
+        require(productionUrl.startsWith("https://") && productionUrl.removePrefix("https://").isNotBlank()) {
+            "CADRIA_BACKEND_URL must be a non-empty HTTPS URL for release builds."
+        }
+        require(appToken.orNull?.isNotBlank() == true) {
+            "CADRIA_APP_TOKEN is required for release builds."
+        }
+        val signingStore = keystorePath.orNull?.trim().orEmpty()
+        require(signingStore.isNotBlank() && File(signingStore).isFile) {
+            "CADRIA_KEYSTORE_FILE must point to an existing keystore outside Git."
+        }
+        require(keystorePassword.orNull?.isNotBlank() == true) {
+            "CADRIA_KEYSTORE_PASSWORD is required for release builds."
+        }
+        require(signingKeyAlias.orNull?.isNotBlank() == true) {
+            "CADRIA_KEY_ALIAS is required for release builds."
+        }
+        require(signingKeyPassword.orNull?.isNotBlank() == true) {
+            "CADRIA_KEY_PASSWORD is required for release builds."
+        }
+    }
+}
+
 fun quotedBuildConfig(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
-val configuredBackendUrl = providers.gradleProperty("CADRIA_BACKEND_URL")
-    .orElse(providers.environmentVariable("CADRIA_BACKEND_URL"))
-val configuredAppToken = providers.gradleProperty("CADRIA_APP_TOKEN")
-    .orElse(providers.environmentVariable("CADRIA_APP_TOKEN"))
+val localReleaseProperties = Properties().apply {
+    val propertiesFile = rootProject.file("cadria-release.properties")
+    if (propertiesFile.isFile) propertiesFile.inputStream().use(::load)
+}
+
+fun cadriaSetting(name: String) = providers.gradleProperty(name)
+    .orElse(providers.environmentVariable(name))
+    .orElse(providers.provider { localReleaseProperties.getProperty(name).orEmpty() })
+
+val configuredBackendUrl = cadriaSetting("CADRIA_BACKEND_URL")
+val configuredAppToken = cadriaSetting("CADRIA_APP_TOKEN")
+val configuredKeystoreFile = cadriaSetting("CADRIA_KEYSTORE_FILE")
+val configuredKeystorePassword = cadriaSetting("CADRIA_KEYSTORE_PASSWORD")
+val configuredKeyAlias = cadriaSetting("CADRIA_KEY_ALIAS")
+val configuredKeyPassword = cadriaSetting("CADRIA_KEY_PASSWORD")
 
 android {
     namespace = "com.cadria.app"
@@ -28,6 +79,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file(configuredKeystoreFile.getOrElse("__missing_cadria_release_keystore__"))
+            storePassword = configuredKeystorePassword.getOrElse("")
+            keyAlias = configuredKeyAlias.getOrElse("")
+            keyPassword = configuredKeyPassword.getOrElse("")
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "BACKEND_URL", quotedBuildConfig(configuredBackendUrl.getOrElse("http://192.168.0.7:3000")))
@@ -38,6 +98,7 @@ android {
             buildConfigField("String", "BACKEND_URL", quotedBuildConfig(configuredBackendUrl.getOrElse("")))
             buildConfigField("String", "APP_TOKEN", quotedBuildConfig(configuredAppToken.getOrElse("")))
             manifestPlaceholders["usesCleartextTraffic"] = "false"
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = false
             }
@@ -50,6 +111,23 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+val validateCadriaReleaseConfig = tasks.register<ValidateCadriaReleaseConfig>("validateCadriaReleaseConfig") {
+    group = "verification"
+    description = "Validates CadrIA production URL, token, and release signing configuration."
+    backendUrl.set(configuredBackendUrl)
+    appToken.set(configuredAppToken)
+    keystorePath.set(configuredKeystoreFile)
+    keystorePassword.set(configuredKeystorePassword)
+    signingKeyAlias.set(configuredKeyAlias)
+    signingKeyPassword.set(configuredKeyPassword)
+}
+
+tasks.configureEach {
+    if (name.contains("Release", ignoreCase = true) && name != validateCadriaReleaseConfig.name) {
+        dependsOn(validateCadriaReleaseConfig)
     }
 }
 
