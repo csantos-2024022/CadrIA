@@ -43,6 +43,13 @@ class AssistantTurnProcessor(
             executionMode: DeviceActionExecutionMode = DeviceActionExecutionMode.DIRECT,
         ): AssistantTurnProcessor {
             val localContacts = ContactConversationController(AndroidContactRepository(context))
+            val personalizationStore = com.cadria.app.personalization.AndroidPersonalizationStore.get(context)
+            val personalization = com.cadria.app.personalization.PersonalizationController(
+                personalizationStore, AndroidContactRepository(context, useAliases = false),
+                currentDestination = { com.cadria.app.conversation.ConversationContextServices.store.current()?.lastDestination },
+                onContactSelected = { com.cadria.app.conversation.ConversationContextServices.store.select(it, action = "WHATSAPP") },
+            )
+            com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices.configureAliases(context.applicationContext)
             val routines = RoutineSummaryController.create(context)
             val deviceState = DeviceStateController(AndroidDeviceStateProvider(context))
             val apps = AppActionController()
@@ -52,7 +59,10 @@ class AssistantTurnProcessor(
             executeAction = { DeviceActionExecutor.execute(context, it, executionMode) },
             canExecuteAction = canExecuteAction,
             processLocalTurn = { message ->
-                routines.handle(message) ?: deviceState.handle(message) ?: apps.handle(message) ?: capabilities.handle(message) ?: localContacts.handle(message)
+                val personalResponse = personalization.handle(message)
+                val confirmed = personalization.takeConfirmedProfile()
+                if (confirmed != null) BackendClient.sendMessage("Recuerda que $confirmed").getOrElse { ChatResponse("No pude guardar tu perfil ahora.") }
+                else personalResponse ?: routines.handle(message) ?: deviceState.handle(message) ?: apps.handle(message) ?: capabilities.handle(message) ?: localContacts.handle(message)
             },
             )
         }

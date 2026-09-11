@@ -3,7 +3,10 @@ import { InteractionContext } from "../conversation/InteractionContext.js";
 import type { CalendarEvent, CalendarEventDraft, CalendarGateway } from "./CalendarModels.js";
 import { GUATEMALA_TIME_ZONE } from "./CalendarModels.js";
 
-export type CalendarRouteResult = { handled: true; reply: string; awaitingFollowUp?: boolean };
+export type CalendarRouteResult = {
+  handled: true; reply: string; awaitingFollowUp?: boolean;
+  action?: { type: "CREATE_REMINDER"; text: string; triggerAt: string };
+};
 type Pending = { kind: "CREATE"; title: string; date: string; location?: string; proposedTime?: ParsedTime } |
   { kind: "MOVE"; event: CalendarEvent; date: string; proposedTime?: ParsedTime } |
   { kind: "DELETE"; event: CalendarEvent };
@@ -20,6 +23,8 @@ export class CalendarRouter {
     const message = normalizeSpanish(input).replace(/^cadria\s+/u, "");
     try {
       const followUp = await this.pendingFollowUp(message); if (followUp) return followUp;
+      const contextualReminder = await this.reminderForShownEvent(message);
+      if (contextualReminder) return contextualReminder;
       const ordinal = ordinalIndex(message);
       if (ordinal != null && this.context.get("CALENDAR")) {
         const selected = this.context.select(ordinal);
@@ -83,6 +88,27 @@ export class CalendarRouter {
     if (matches.length > 1) return this.options(matches, "¿De cuál quieres saber la hora?");
     this.remember(matches);
     return { handled: true, reply: `${matches[0].title} es ${describeWhen(matches[0])}.` };
+  }
+
+  private async reminderForShownEvent(message: string): Promise<CalendarRouteResult | null> {
+    const match = message.match(/^recuerdame (?:lo|el evento) (primero|segundo) una hora antes$/u);
+    if (!match) return null;
+    const current = this.context.get("CALENDAR");
+    if (!current) return { handled: true, reply: "Ya no tengo ese contexto. Muéstrame de nuevo los eventos." };
+    const index = match[1] === "primero" ? 0 : 1;
+    const reference = current.recent[index];
+    if (!reference) return { handled: true, reply: "No hay un evento con ese número." };
+    const events = await this.calendar.list(this.now().toISOString(), addDays(this.now(), 365).toISOString(), 100);
+    const selected = events.find(event => event.id === reference.id);
+    if (!selected) return { handled: true, reply: "Ese evento ya no está disponible." };
+    if (selected.allDay) return { handled: true, reply: "Ese evento dura todo el día. Dime a qué hora quieres el recordatorio." };
+    const trigger = new Date(new Date(selected.start).getTime() - 60 * 60_000);
+    if (trigger <= this.now()) return { handled: true, reply: "Ya pasó el momento de avisarte una hora antes." };
+    return {
+      handled: true,
+      reply: `Preparando un recordatorio una hora antes de ${selected.title}.`,
+      action: { type: "CREATE_REMINDER", text: selected.title, triggerAt: trigger.toISOString() },
+    };
   }
 
   private async pendingFollowUp(message: string): Promise<CalendarRouteResult | null> {

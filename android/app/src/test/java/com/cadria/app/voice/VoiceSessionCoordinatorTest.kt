@@ -112,9 +112,10 @@ class VoiceSessionCoordinatorTest {
     @Test
     fun followUpKeepsWakeWordStoppedAndStartsSecondSpeechOnlyWhenRequested() = runBlocking {
         val events = mutableListOf<String>()
+        val states = mutableListOf<VoiceSessionState>()
         val wakeWord = FakeWakeWord(events)
         val speech = FakeSpeech(events)
-        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech, states::add)
 
         coordinator.updateConditions(true, true, false, false).join()
         coordinator.requestSpeech(VoiceActivationSource.WAKE_WORD).join()
@@ -122,11 +123,38 @@ class VoiceSessionCoordinatorTest {
 
         assertFalse(wakeWord.isRunning)
         assertEquals(1, speech.starts)
+        assertEquals(VoiceSessionState.TTS_SPEAKING, states.last())
 
         coordinator.requestFollowUpSpeech().join()
 
         assertFalse(wakeWord.isRunning)
         assertEquals(2, speech.starts)
+        assertTrue(states.indexOf(VoiceSessionState.TTS_SPEAKING) < states.indexOf(VoiceSessionState.FOLLOW_UP_LISTENING))
+    }
+
+    @Test fun followUpTimeoutCancellationStopsSpeechAndRestoresWakeWord() = runBlocking {
+        val wakeWord = FakeWakeWord(mutableListOf())
+        val speech = FakeSpeech(mutableListOf())
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+        coordinator.updateConditions(true, true, false, false).join()
+        coordinator.requestSpeech(VoiceActivationSource.WAKE_WORD).join()
+        coordinator.holdForFollowUp().join()
+        coordinator.requestFollowUpSpeech().join()
+        coordinator.cancelActiveSession().join()
+        assertEquals(1, speech.cancels)
+        assertTrue(wakeWord.isRunning)
+    }
+
+    @Test fun sttErrorDuringFollowUpRestoresWakeWord() = runBlocking {
+        val wakeWord = FakeWakeWord(mutableListOf())
+        val speech = FakeSpeech(mutableListOf())
+        val coordinator = VoiceSessionCoordinator(this, wakeWord, speech)
+        coordinator.updateConditions(true, true, false, false).join()
+        coordinator.requestSpeech(VoiceActivationSource.WAKE_WORD).join()
+        coordinator.holdForFollowUp().join()
+        coordinator.requestFollowUpSpeech().join()
+        coordinator.onSpeechTerminated().join()
+        assertTrue(wakeWord.isRunning)
     }
 
     @Test

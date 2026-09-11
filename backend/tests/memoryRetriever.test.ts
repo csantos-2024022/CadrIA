@@ -3,6 +3,22 @@ import { DeterministicMemoryRetriever } from "../src/memory/DeterministicMemoryR
 import type { MemoryRecord } from "../src/memory/MemoryModels.js";
 
 describe("DeterministicMemoryRetriever", () => {
+  it("no envia el perfil completo para consultas de dispositivo", async () => {
+    const retriever = createRetriever([
+      memory(1, "nombre preferido", "Cristian", "person"),
+      memory(2, "aplicación de música", "YouTube Music", "preference"),
+      memory(3, "proyecto principal", "CadrIA", "project"),
+    ]);
+    expect(await retriever.retrieve("Cuánto espacio tengo")).toEqual([]);
+    expect((await retriever.retrieve("Recomiéndame música")).map(m => m.id)).toEqual([2]);
+  });
+  it("usa la preferencia de respuesta solo al explicar", async () => {
+    const record = memory(1, "preferencias de respuesta", "respuestas cortas", "preference");
+    record.normalizedKey = "preferencias respuesta";
+    const retriever = createRetriever([record]);
+    expect(await retriever.retrieve("Cuánto espacio tengo")).toEqual([]);
+    expect(await retriever.retrieve("Explícame la fotosíntesis")).toHaveLength(1);
+  });
   it("recupera preferencia musical y excluye una mascota", async () => {
     const retriever = createRetriever([
       memory(1, "artista preferido", "Billie Eilish", "preference"),

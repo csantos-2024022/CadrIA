@@ -1,13 +1,16 @@
 package com.cadria.app.device
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import com.cadria.app.network.DeviceAction
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import androidx.core.content.ContextCompat
 import com.cadria.app.calls.CallController
 import com.cadria.app.calls.CallExecutionMode
 import com.cadria.app.device.alarm.AlarmController
@@ -123,6 +126,14 @@ object DeviceActionExecutor {
     context: Context,
     enabled: Boolean
 ): DeviceActionResult {
+
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        return DeviceActionResult(
+            success = false,
+            reply = "Necesito permiso de cámara para controlar la linterna.",
+            requiredPermission = Manifest.permission.CAMERA,
+        )
+    }
 
     return try {
         val cameraManager =

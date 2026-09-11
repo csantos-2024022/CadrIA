@@ -12,6 +12,7 @@ data class ContactCandidate(
     val displayName: String,
     val nicknames: List<String> = emptyList(),
     val phones: List<ContactPhone>,
+    val lookupKey: String? = null,
 )
 
 sealed interface ContactResolution {
@@ -34,4 +35,5 @@ sealed interface ContactSearchResult {
 interface ContactDirectory : ContactResolver {
     fun search(query: String): ContactSearchResult
     fun contact(contactId: Long): ContactCandidate?
+    fun contactByLookupKey(lookupKey: String): ContactCandidate? = null
 }

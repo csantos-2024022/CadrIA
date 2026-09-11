@@ -4,6 +4,32 @@ import type { MemoryDraft, MemoryRecord } from "../src/memory/MemoryModels.js";
 import type { MemoryRepository } from "../src/memory/MemoryRepository.js";
 
 describe("MemoryService", () => {
+  it("perfil V1.1 reutiliza CRUD y claves estables sin duplicar preferencias", async () => {
+    const service = new MemoryService(new InMemoryRepository());
+    await service.route("Recuerda que puedes llamarme Cristian");
+    expect((await service.listActive())[0]).toMatchObject({ key: "nombre preferido", value: "Cristian", category: "person" });
+    await service.route("Quiero que recuerdes que mi nombre preferido es Chris");
+    expect(await service.listActive()).toHaveLength(1);
+    expect((await service.listActive())[0].value).toBe("Chris");
+    await service.route("Prefiero respuestas cortas");
+    await service.route("Prefiero respuestas detalladas");
+    expect(await service.listActive()).toHaveLength(2);
+    await service.route("Recuerda que mi aplicación de música favorita es YouTube Music");
+    await service.route("Recuerda que prefiero Spotify");
+    expect(await service.listActive()).toHaveLength(3);
+    const name = (await service.listActive())[0];
+    await service.updateValue(name.id, "Cristian");
+    expect((await service.listActive())[0].value).toBe("Cristian");
+    expect(await service.deleteById(name.id)).toBe(true);
+    expect(await service.listActive()).toHaveLength(2);
+  });
+  it("perfil no guarda afirmaciones implicitas y rechaza secretos", async () => {
+    const service = new MemoryService(new InMemoryRepository());
+    expect((await service.route("Mi proyecto principal se llama CadrIA")).handled).toBe(false);
+    await service.route("Recuerda que puedes llamarme token secreto");
+    await service.route("Recuerda que mi proyecto principal es sk-abcdefghijklmnopqrstuvwxyz123456");
+    expect(await service.listActive()).toHaveLength(0);
+  });
   it("guarda consulta actualiza y elimina una memoria estructurada", async () => {
     const repository = new InMemoryRepository();
     const service = new MemoryService(repository);

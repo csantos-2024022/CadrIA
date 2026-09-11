@@ -52,4 +52,10 @@ class AppActionControllerTest {
         controller.handle("Abre Maps")
         assertEquals("MAP_SEARCH", controller.handle("Busca gasolineras")!!.action?.type)
     }
+
+    @Test fun `linterna se delega al router estable en lugar de marcarse no disponible`() {
+        val controller = AppActionController(ConversationContextStore())
+        assertNull(controller.handle("Enciende la linterna"))
+        assertNull(controller.handle("Apaga la linterna"))
+    }
 }

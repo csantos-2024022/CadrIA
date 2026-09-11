@@ -6,6 +6,8 @@ enum class VoiceSessionState {
     RELEASING_WAKE_WORD,
     STARTING_STT,
     STT_LISTENING,
+    TTS_SPEAKING,
+    FOLLOW_UP_LISTENING,
     DESTROYED,
 }
 

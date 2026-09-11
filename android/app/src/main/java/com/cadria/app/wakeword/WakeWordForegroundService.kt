@@ -28,6 +28,8 @@ import com.cadria.app.contacts.AndroidContactRepository
 import com.cadria.app.voice.TextToSpeechController
 import com.cadria.app.voice.VoskBackgroundSpeechRecognitionController
 import com.cadria.app.voice.VoskRecognitionState
+import com.cadria.app.voice.ContinuousConversationPolicy
+import com.cadria.app.voice.ContinuousConversationPreferences
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +77,8 @@ class WakeWordForegroundService : Service() {
     private var wakeWordController: InAppWakeWordController? = null
     private var backgroundSpeechController: VoskBackgroundSpeechRecognitionController? = null
     private var assistantTurnJob: Job? = null
+    private var continuousSessionActive = false
+    private val conversationPreferences by lazy { ContinuousConversationPreferences(this) }
     private lateinit var textToSpeechController: TextToSpeechController
     private val assistantTurnProcessor by lazy {
         AssistantTurnProcessor.create(
@@ -153,6 +157,7 @@ class WakeWordForegroundService : Service() {
 
     private suspend fun handleDetection() {
         if (_status.value.state != BackgroundWakeWordState.LISTENING) return
+        continuousSessionActive = false
         Log.i(LOG_TAG, "Wake word detected: CADRIA")
         updateNotification("CadrIA detectó la activación", "Liberando micrófono…")
         _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.RELEASING)
@@ -235,6 +240,9 @@ class WakeWordForegroundService : Service() {
                     restoreWakeWordLocked()
                 }
             },
+            maxSessionMillis = if (continuousSessionActive) {
+                conversationPreferences.read().followUpSeconds * 1_000L
+            } else 10_000L,
         )
         backgroundSpeechController = controller
         Log.i(LOG_TAG, "Iniciando Vosk desde foreground service")
@@ -242,6 +250,12 @@ class WakeWordForegroundService : Service() {
     }
 
     private fun handleRecognizedTextLocked(text: String) {
+        if (ContinuousConversationPolicy.isExplicitEnd(text)) {
+            continuousSessionActive = false
+            WhatsAppVoiceServices.session.cancel()
+            beginLocalVoiceResponseLocked("Listo.", listenAgain = false)
+            return
+        }
         when (val outcome = WhatsAppVoiceServices.session.handle(text, newWhatsAppMessages)) {
             WhatsAppVoiceOutcome.NotHandled -> beginAssistantTurnLocked(text)
             is WhatsAppVoiceOutcome.Prompt -> beginLocalVoiceResponseLocked(outcome.speech, listenAgain = true)
@@ -308,7 +322,11 @@ class WakeWordForegroundService : Service() {
 
             val reply = turnResult.fold(
                 onSuccess = { turn ->
-                    listenForFollowUp = turn.awaitingFollowUp
+                    val config = conversationPreferences.read()
+                    listenForFollowUp = AssistantFollowUpPolicy.shouldListen(
+                        turn.awaitingFollowUp, config.enabled, originatedFromVoice = true,
+                        voiceEnabled = true, compatible = _status.value.modeEnabled && !activityVisible,
+                    )
                     if (turn.actionStatus == AssistantActionStatus.BLOCKED) {
                         showMessageNotification(
                             "Acción disponible en CadrIA",
@@ -318,6 +336,7 @@ class WakeWordForegroundService : Service() {
                     turn.reply
                 },
                 onFailure = { error ->
+                    listenForFollowUp = false
                     Log.w(LOG_TAG, "Backend no disponible", error)
                     showMessageNotification(
                         "No pude conectar con CadrIA",
@@ -356,10 +375,13 @@ class WakeWordForegroundService : Service() {
                         activityVisible,
                     )
                 ) {
+                    continuousSessionActive = conversationPreferences.read().enabled
                     _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.AWAITING_USER)
-                    updateNotification("CadrIA", "Escuchando confirmación…")
+                    _status.value = BackgroundWakeWordStatus(true, BackgroundWakeWordState.FOLLOW_UP_LISTENING)
+                    updateNotification("CadrIA", "Puedes seguir hablando")
                     startVoskRecognitionLocked()
                 } else {
+                    continuousSessionActive = false
                     restoreWakeWordLocked()
                 }
             }
@@ -368,6 +390,7 @@ class WakeWordForegroundService : Service() {
     }
 
     private suspend fun restoreWakeWordLocked() {
+        continuousSessionActive = false
         if (!_status.value.modeEnabled) {
             _status.value = BackgroundWakeWordStatus()
             return

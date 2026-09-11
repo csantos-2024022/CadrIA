@@ -46,6 +46,7 @@ class WhatsAppVoiceSession(
     private val contextTtlMillis: Long = 180_000L,
     private val generalContext: ConversationContextStore = ConversationContextStore(),
     private val notificationAccessAvailable: () -> Boolean = { true },
+    private val targetProblem: (String) -> String? = { null },
 ) {
     private val lock = Any()
     private var pending: PendingMessage? = null
@@ -67,7 +68,15 @@ class WhatsAppVoiceSession(
         }
         expireContextLocked()
         if (pending?.state == PendingMessageState.AWAITING_CONFIRMATION) return@synchronized confirmLocked(text)
-        when (val command = WhatsAppVoiceCommandParser.parse(text)) {
+        val command = WhatsAppVoiceCommandParser.parse(text)
+        val target = when (command) {
+            is WhatsAppVoiceCommand.ReadConversation -> command.target
+            is WhatsAppVoiceCommand.NewMessage -> command.target
+            is WhatsAppVoiceCommand.Reply -> command.target
+            else -> null
+        }
+        target?.let { targetProblem(it) }?.let { return@synchronized WhatsAppVoiceOutcome.Completed(it) }
+        when (command) {
             null -> WhatsAppVoiceOutcome.NotHandled
             is WhatsAppVoiceCommand.Reply -> prepareReplyLocked(command)
             is WhatsAppVoiceCommand.NewMessage -> prepareNewMessageLocked(command, newMessages)
@@ -345,7 +354,30 @@ class WhatsAppVoiceSession(
 }
 
 object WhatsAppVoiceServices {
+    @Volatile private var aliasMatcher: ((String) -> ConversationMatch)? = null
+    @Volatile private var aliasProblem: ((String) -> String?)? = null
+    fun configureAliases(context: android.content.Context) {
+        val store = com.cadria.app.personalization.AndroidPersonalizationStore.get(context)
+        val contacts = com.cadria.app.contacts.AndroidContactRepository(context)
+        aliasProblem = { query ->
+            if (store.alias(query) == null) null else when (val result = contacts.search(query)) {
+                com.cadria.app.contacts.ContactSearchResult.PermissionRequired -> "Necesito permiso para acceder a tus contactos."
+                is com.cadria.app.contacts.ContactSearchResult.Found -> if (result.contacts.size == 1) null else "El contacto asociado al alias ya no está disponible."
+            }
+        }
+        aliasMatcher = { query ->
+            if (store.alias(query) == null) MessagingStore.conversations.messagesFor(query)
+            else when (val result = contacts.search(query)) {
+                com.cadria.app.contacts.ContactSearchResult.PermissionRequired -> ConversationMatch.NotFound
+                is com.cadria.app.contacts.ContactSearchResult.Found -> result.contacts.singleOrNull()?.let {
+                    MessagingStore.conversations.messagesFor(it.displayName)
+                } ?: ConversationMatch.NotFound
+            }
+        }
+    }
     val session = WhatsAppVoiceSession(
+        targetProblem = { query -> aliasProblem?.invoke(query) },
+        match = { query -> aliasMatcher?.invoke(query) ?: MessagingStore.conversations.messagesFor(query) },
         generalContext = ConversationContextServices.store,
         notificationAccessAvailable = NotificationAccessStatus::isConnected,
     )

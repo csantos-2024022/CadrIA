@@ -58,6 +58,8 @@ function relevanceScore(
   let overlap = 0;
   for (const token of queryTokens) if (memoryTokens.has(token)) overlap++;
   let score = overlap * 3 + sharedDomains * 5;
+  if (memory.normalizedKey === "preferencias respuesta" &&
+      [...queryTokens].some(token => /^(?:explica|resume|describe|detalla)/u.test(token))) score = Math.max(score, 2);
   if (memory.category === "preference" && isRecommendation &&
       ((!queryDomains.size && !memoryDomains.size) || sharedDomains)) score += 2;
   return score;

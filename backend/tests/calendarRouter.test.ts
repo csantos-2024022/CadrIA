@@ -36,6 +36,20 @@ describe("CalendarRouter", () => {
     expect((await router.route("Crea un evento mañana a las 3 para estudiar"))?.reply).toContain("mañana o de la tarde");
     expect((await router.route("de la tarde"))?.reply).toContain("Agregué estudiar");
   });
+  test("creates a reminder for a shown event without guessing the reference", async () => {
+    const calendar = new FakeCalendar();
+    calendar.events = [
+      event("1", "Reunión", "2026-08-26T16:00:00.000Z", "2026-08-26T17:00:00.000Z"),
+      event("2", "Clase", "2026-08-26T20:00:00.000Z", "2026-08-26T21:00:00.000Z"),
+    ];
+    const router = new CalendarRouter(calendar, undefined, now);
+    await router.route("Qué tengo mañana");
+    expect(await router.route("Recuérdame lo primero una hora antes")).toMatchObject({
+      action: { type: "CREATE_REMINDER", text: "Reunión", triggerAt: "2026-08-26T15:00:00.000Z" },
+    });
+    expect((await new CalendarRouter(calendar, undefined, now).route("Recuérdame lo primero una hora antes"))?.reply)
+      .toContain("no tengo ese contexto");
+  });
 
   test("supports all-day formatting", async () => {
     const calendar = new FakeCalendar(); calendar.events = [event("1", "Feriado", "2026-08-25", "2026-08-26", true)];

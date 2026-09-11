@@ -8,6 +8,29 @@ import { MemoryService } from "../src/memory/MemoryService.js";
 import type { MemoryRepository } from "../src/memory/MemoryRepository.js";
 
 describe("runAgent", () => {
+  it("uses bounded ephemeral history only for a conversational reference", async () => {
+    const provider = new MockProvider([
+      { text: "Suena agotador.", stopReason: "end_turn" },
+      { text: "Sí, entonces conviene descansar.", stopReason: "end_turn" },
+      { text: "Tema nuevo.", stopReason: "end_turn" },
+    ]);
+    await runAgent(provider, "listo");
+    await runAgent(provider, "Hoy fue un día larguísimo");
+    await runAgent(provider, "Entonces voy a dormir temprano");
+    expect(provider.calls[1].messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "user", content: "Hoy fue un día larguísimo" }),
+      expect.objectContaining({ role: "assistant", content: "Suena agotador." }),
+    ]));
+    await runAgent(provider, "Hola de nuevo");
+    expect(provider.calls[2].messages).toHaveLength(1);
+  });
+  it("natural response policy recommends without authorizing side effects", async () => {
+    const provider = new MockProvider([{ text: "Puedo ayudarte a revisarlo si quieres.", stopReason: "end_turn" }]);
+    const result = await runAgent(provider, "Creo que voy a llegar tarde");
+    expect(result.action).toBeUndefined();
+    expect(provider.calls[0].systemPrompt).toContain("Recomendar nunca autoriza");
+    expect(provider.calls[0].systemPrompt).toContain("una o dos frases");
+  });
   it("reutiliza un único proyecto recordado en el seguimiento conversacional", async () => {
     const project = memory("proyecto", "InventarioPro", "project");
     const service = new MemoryService(readOnlyRepository(project));

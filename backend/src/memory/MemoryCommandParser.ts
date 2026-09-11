@@ -6,7 +6,7 @@ import {
 
 export function parseMemoryCommand(rawMessage: string): MemoryCommand | null {
   const message = rawMessage.trim().replace(/^[¿¡\s]+/u, "").replace(/[.!?]+$/u, "").trim();
-  const save = message.match(/^(?:cadria[,:]?\s*)?(?:recuerda(?:\s+que)?|guarda(?:\s+que)?|acu[eé]rdate\s+de(?:\s+que)?)\s+(.+)$/iu);
+  const save = message.match(/^(?:cadria[,:]?\s*)?(?:recuerda(?:\s+que)?|quiero\s+que\s+recuerdes(?:\s+que)?|guarda(?:\s+que)?|acu[eé]rdate\s+de(?:\s+que)?)\s+(.+)$/iu);
   if (save) return parseDraft(save[1]);
 
   const explicitPreference = message.match(/^(?:cadria[,:]?\s*)?(?:ahora\s+)?prefiero\s+(.+)$/iu);
@@ -39,6 +39,8 @@ export function parseMemoryCommand(rawMessage: string): MemoryCommand | null {
 
 function parseDraft(rawFact: string): MemoryCommand | null {
   const fact = rawFact.replace(/^ahora\s+/iu, "").trim();
+  const profile = parseProfileFact(fact);
+  if (profile) return profile;
   let match = fact.match(/^(?:mi\s+)?(.+?)\s+es\s+(?:el|la)?\s*(.+)$/iu);
   if (match) return commandFromParts(match[1], match[2], "general");
 
@@ -62,6 +64,21 @@ function parseDraft(rawFact: string): MemoryCommand | null {
   return null;
 }
 
+// Stable keys make equivalent explicit statements upsert the same Memory V1 record.
+function parseProfileFact(fact: string): MemoryCommand | null {
+  const patterns: [RegExp, string, MemoryCategory][] = [
+    [/^(?:puedes llamarme|ll[aá]mame|mi nombre preferido es)\s+(.+)$/iu, "nombre preferido", "person"],
+    [/^mi aplicaci[oó]n de m[uú]sica (?:favorita|preferida) es\s+(.+)$/iu, "aplicación de música", "preference"],
+    [/^prefiero\s+(respuestas?\s+.+)$/iu, "preferencias de respuesta", "preference"],
+    [/^mi proyecto principal (?:se llama|es)\s+(.+)$/iu, "proyecto principal", "project"],
+  ];
+  for (const [pattern, key, category] of patterns) {
+    const match = fact.match(pattern);
+    if (match) return commandFromParts(key, match[1], category);
+  }
+  return null;
+}
+
 function classifySubject(subject: string): MemoryCategory {
   const normalized = normalizeSpanish(subject);
   if (/\b(?:perro|perra|gato|gata|mascota)\b/u.test(normalized)) return "pet";
@@ -80,6 +97,11 @@ function commandFromParts(rawKey: string, rawValue: string, category: MemoryCate
   const key = cleanSubject(rawKey);
   const value = rawValue.trim();
   const normalizedKey = normalizeMemoryKey(key);
+  const profileCategories: Record<string, MemoryCategory> = {
+    "nombre preferido": "person", "aplicacion musica": "preference",
+    "preferencias respuesta": "preference", "proyecto principal": "project",
+  };
+  category = profileCategories[normalizedKey] ?? category;
   if (!key || !value || !normalizedKey || key.length > MAX_MEMORY_KEY_LENGTH || value.length > MAX_MEMORY_VALUE_LENGTH) return null;
   const draft: MemoryDraft = { key, normalizedKey, value, category };
   return { type: "SAVE", draft };
@@ -108,5 +130,5 @@ export function normalizeMemoryKey(value: string): string {
 }
 
 export function isExplicitMemoryIntent(value: string): boolean {
-  return /^(?:[¿¡]\s*)?(?:cadria[,:]?\s*)?(?:recuerda|guarda|acu[eé]rdate|olvida|borra\s+lo\s+que\s+recuerdas|ya\s+no\s+recuerdes|qu[eé]\s+recuerdas|qu[eé]\s+tengo\s+guardado)/iu.test(value.trim());
+  return /^(?:[¿¡]\s*)?(?:cadria[,:]?\s*)?(?:recuerda|quiero\s+que\s+recuerdes|guarda|acu[eé]rdate|olvida|borra\s+lo\s+que\s+recuerdas|ya\s+no\s+recuerdes|qu[eé]\s+recuerdas|qu[eé]\s+tengo\s+guardado)/iu.test(value.trim());
 }

@@ -16,4 +16,22 @@ describe("InteractionContext", () => {
     const context = new InteractionContext(); context.set({ domain: "NOTIFICATIONS", recent: [] });
     expect(context.get("CALENDAR")).toBeUndefined();
   });
+  test("keeps at most four short conversational turns and expires them", () => {
+    let now = 0; const context = new InteractionContext(1_000, () => now, 100);
+    for (let index = 0; index < 6; index++) {
+      context.rememberTurn(`usuario ${index}`, `respuesta ${index}`); now++;
+    }
+    expect(context.conversationHistory()).toHaveLength(4);
+    expect(context.conversationHistory()[0].user).toBe("usuario 2");
+    now = 200;
+    expect(context.conversationHistory()).toEqual([]);
+  });
+  test("clears conversation without deleting typed action context", () => {
+    const context = new InteractionContext();
+    context.set({ domain: "WEB", topic: "Android", recent: [] });
+    context.rememberTurn("hola", "hola");
+    context.clearConversation();
+    expect(context.conversationHistory()).toEqual([]);
+    expect(context.get("WEB")?.topic).toBe("Android");
+  });
 });

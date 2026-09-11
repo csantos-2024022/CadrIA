@@ -35,13 +35,14 @@ class VoskBackgroundSpeechRecognitionController(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (String) -> Unit,
+    private val maxSessionMillis: Long = DEFAULT_MAX_SESSION_MILLIS,
 ) {
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val MODEL_ASSET_DIRECTORY = "vosk-model-small-es-0.42"
         private const val MODEL_INSTALL_DIRECTORY = "vosk/model-small-es-0.42"
         private const val MODEL_READY_MARKER = ".cadria-model-ready"
-        private const val MAX_SESSION_MILLIS = 10_000L
+        private const val DEFAULT_MAX_SESSION_MILLIS = 10_000L
     }
 
     private val appContext = context.applicationContext
@@ -119,7 +120,7 @@ class VoskBackgroundSpeechRecognitionController(
 
         try {
             while (currentCoroutineContext().isActive &&
-                SystemClock.elapsedRealtime() - startedAt < MAX_SESSION_MILLIS
+                SystemClock.elapsedRealtime() - startedAt < maxSessionMillis
             ) {
                 val count = ownedAudioRecord.read(buffer, 0, buffer.size)
                 if (count < 0) throw IllegalStateException("Error de captura de audio: $count")

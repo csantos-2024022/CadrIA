@@ -1,5 +1,6 @@
 export type InteractionDomain = "CALENDAR" | "WEB" | "CONTACTS" | "NOTIFICATIONS" | "MEDIA" | "REMINDERS";
 export type ContextEntity = { id: string; label: string; detail?: string };
+export type ConversationTurn = { user: string; assistant: string; updatedAt: number };
 
 export type InteractionSnapshot = {
   domain: InteractionDomain;
@@ -14,7 +15,8 @@ export type InteractionSnapshot = {
 /** Contexto mínimo, efímero y no persistente. Nunca almacena historiales completos. */
 export class InteractionContext {
   private value?: InteractionSnapshot;
-  constructor(private readonly ttlMs = 3 * 60_000, private readonly now = Date.now) {}
+  private turns: ConversationTurn[] = [];
+  constructor(private readonly ttlMs = 3 * 60_000, private readonly now = Date.now, private readonly conversationTtlMs = 60_000) {}
   set(value: Omit<InteractionSnapshot, "updatedAt">): void { this.value = { ...value, recent: value.recent.slice(0, 5), updatedAt: this.now() }; }
   get(domain?: InteractionDomain): InteractionSnapshot | undefined {
     if (!this.value) return undefined;
@@ -29,4 +31,15 @@ export class InteractionContext {
     return selected;
   }
   clear(): void { this.value = undefined; }
+  rememberTurn(user: string, assistant: string): void {
+    const compact = { user: user.trim().slice(0, 500), assistant: assistant.trim().slice(0, 700), updatedAt: this.now() };
+    if (!compact.user || !compact.assistant) return;
+    this.turns = [...this.conversationHistory(), compact].slice(-4);
+  }
+  conversationHistory(): ConversationTurn[] {
+    const cutoff = this.now() - this.conversationTtlMs;
+    this.turns = this.turns.filter(turn => turn.updatedAt > cutoff);
+    return [...this.turns];
+  }
+  clearConversation(): void { this.turns = []; }
 }

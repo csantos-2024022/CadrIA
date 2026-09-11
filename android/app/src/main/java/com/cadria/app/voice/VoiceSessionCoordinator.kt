@@ -45,9 +45,10 @@ class VoiceSessionCoordinator(
             this@VoiceSessionCoordinator.ttsSpeaking = ttsSpeaking
             this@VoiceSessionCoordinator.backgroundOwnsMicrophone = backgroundOwnsMicrophone
 
-            if ((!activityVisible || backgroundOwnsMicrophone) && isSpeechActive()) {
-                speechRecognition.cancel()
-                setState(VoiceSessionState.IDLE)
+            if (!activityVisible || backgroundOwnsMicrophone) {
+                if (isSpeechActive()) speechRecognition.cancel()
+                followUpTurnHeld = false
+                if (state != VoiceSessionState.DESTROYED) setState(VoiceSessionState.IDLE)
             }
 
             reconcileWakeWord()
@@ -88,6 +89,7 @@ class VoiceSessionCoordinator(
     fun onSpeechTerminated(): Job = scope.launch {
         transitionMutex.withLock {
             if (state == VoiceSessionState.DESTROYED) return@withLock
+            followUpTurnHeld = false
             setState(VoiceSessionState.IDLE)
             reconcileWakeWord()
         }
@@ -96,7 +98,7 @@ class VoiceSessionCoordinator(
     fun holdForFollowUp(): Job = scope.launch {
         transitionMutex.withLock {
             followUpTurnHeld = true
-            setState(VoiceSessionState.IDLE)
+            setState(VoiceSessionState.TTS_SPEAKING)
             if (wakeWord.isRunning) wakeWord.stopAndRelease()
         }
     }
@@ -110,6 +112,7 @@ class VoiceSessionCoordinator(
             if (wakeWord.isRunning) wakeWord.stopAndRelease()
             setState(VoiceSessionState.STARTING_STT)
             speechRecognition.startListening()
+            setState(VoiceSessionState.FOLLOW_UP_LISTENING)
         }
     }
 
@@ -126,6 +129,7 @@ class VoiceSessionCoordinator(
     fun cancelActiveSession(): Job = scope.launch {
         transitionMutex.withLock {
             if (isSpeechActive()) speechRecognition.cancel()
+            followUpTurnHeld = false
             if (state != VoiceSessionState.DESTROYED) {
                 setState(VoiceSessionState.IDLE)
                 reconcileWakeWord()
@@ -159,7 +163,7 @@ class VoiceSessionCoordinator(
             }
         } else {
             if (wakeWord.isRunning) wakeWord.stopAndRelease()
-            if (!isSpeechActive() && state != VoiceSessionState.DESTROYED) {
+            if (!isSpeechActive() && !followUpTurnHeld && state != VoiceSessionState.DESTROYED) {
                 setState(VoiceSessionState.IDLE)
             }
         }
@@ -167,7 +171,8 @@ class VoiceSessionCoordinator(
 
     private fun isSpeechActive(): Boolean = state == VoiceSessionState.RELEASING_WAKE_WORD ||
         state == VoiceSessionState.STARTING_STT ||
-        state == VoiceSessionState.STT_LISTENING
+        state == VoiceSessionState.STT_LISTENING ||
+        state == VoiceSessionState.FOLLOW_UP_LISTENING
 
     private fun setState(newState: VoiceSessionState) {
         if (state == newState) return

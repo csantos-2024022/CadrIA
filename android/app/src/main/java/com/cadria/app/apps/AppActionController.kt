@@ -27,7 +27,9 @@ class AppActionController(private val context: ConversationContextStore = Conver
                 return action("Buscando $query en Maps.", "MAP_SEARCH", query)
             }
         }
-        if (looksLikeUnsupportedDeviceAction(message)) return ChatResponse("Esa acción todavía no está disponible.")
+        if (looksLikeUnsupportedDeviceAction(message) && !TORCH_ACTION.matches(message)) {
+            return ChatResponse("Esa acción todavía no está disponible.")
+        }
         return null
     }
 
@@ -70,5 +72,6 @@ class AppActionController(private val context: ConversationContextStore = Conver
         val DISPLAY = mapOf("youtube_music" to "YouTube Music", "maps" to "Maps", "browser" to "el navegador")
         val NAVIGATE_REFERENCE = setOf("mejor llevame ahi", "llevame ahi", "como llego", "como llego ahi")
         val FOLLOW_UP_SEARCH = Regex("^busca (.+)$")
+        val TORCH_ACTION = Regex("^(?:activa|desactiva|enciende|apaga|prende) (?:la )?(?:linterna|luz|flash)$")
     }
 }

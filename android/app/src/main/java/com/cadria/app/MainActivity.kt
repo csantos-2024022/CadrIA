@@ -72,6 +72,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 
 data class ChatMessage(val text: String, val isUser: Boolean)
@@ -105,6 +107,7 @@ private fun openNotificationAccessSettings(context: Context) {
 
 @Composable
 fun ChatScreen(incomingIntent: Intent? = null) {
+    val context = LocalContext.current
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
     var input by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
@@ -113,6 +116,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var wakeWordFlash by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
     var wakeWordActive by remember { mutableStateOf(false) }
+    val conversationPreferences = remember(context) { com.cadria.app.voice.ContinuousConversationPreferences(context) }
+    var conversationConfig by remember { mutableStateOf(conversationPreferences.read()) }
     var activityVisible by remember { mutableStateOf(true) }
     var googleConnected by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
@@ -122,7 +127,6 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var showWakeWordLab by remember { mutableStateOf(false) }
     var wakeWordLabRequested by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     // Estado visual derivado — una sola fuente de verdad para el orbe y
     // futuras animaciones (v0.9.1). No reemplaza la lógica existente,
@@ -150,8 +154,22 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
     val coordinatorRef = remember { mutableStateOf<VoiceSessionCoordinator?>(null) }
+    var followUpTimeoutJob by remember { mutableStateOf<Job?>(null) }
 
-    fun send(message: String = input, showUserMessage: Boolean = true) {
+    fun cancelFollowUpTimeout() {
+        followUpTimeoutJob?.cancel()
+        followUpTimeoutJob = null
+    }
+
+    fun openFollowUpWindow() {
+        cancelFollowUpTimeout()
+        followUpTimeoutJob = scope.launch {
+            delay(conversationConfig.followUpSeconds * 1_000L)
+            coordinatorRef.value?.cancelActiveSession()?.join()
+        }
+    }
+
+    fun send(message: String = input, showUserMessage: Boolean = true, originatedFromVoice: Boolean = false) {
         val text = message.trim()
         if (text.isEmpty() || isLoading) return
 
@@ -167,16 +185,24 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                         isUser = false
                     )
 
-                    if (AssistantFollowUpPolicy.inForeground(turn.awaitingFollowUp, voiceEnabled, activityVisible)) {
+                    val listenAgain = AssistantFollowUpPolicy.shouldListen(
+                        turn.awaitingFollowUp, conversationConfig.enabled, originatedFromVoice,
+                        voiceEnabled, activityVisible,
+                    )
+                    if (listenAgain) {
                         coordinatorRef.value?.holdForFollowUp()?.join()
                         val spoken = ttsController.speak(turn.reply).isSuccess
                         if (spoken && activityVisible) {
                             coordinatorRef.value?.requestFollowUpSpeech()?.join()
+                            openFollowUpWindow()
                         } else {
                             coordinatorRef.value?.finishFollowUp()?.join()
                         }
                     } else if (voiceEnabled) {
                         ttsController.speak(turn.reply)
+                        if (originatedFromVoice) coordinatorRef.value?.finishFollowUp()?.join()
+                    } else if (originatedFromVoice) {
+                        coordinatorRef.value?.finishFollowUp()?.join()
                     }
 
                     turn.actionResult?.requiredPermission?.let { permission ->
@@ -186,6 +212,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 }
                 .onFailure { err ->
                     messages = messages + ChatMessage("Error: ${err.message}", isUser = false)
+                    if (originatedFromVoice) coordinatorRef.value?.finishFollowUp()?.join()
                 }
             isLoading = false
         }
@@ -197,12 +224,23 @@ fun ChatScreen(incomingIntent: Intent? = null) {
     var activityWhatsAppTurn by remember { mutableStateOf(false) }
 
     val finalResultHandler = rememberUpdatedState<(String) -> Unit> { finalText ->
+        cancelFollowUpTimeout()
         input = finalText
         messages = messages + ChatMessage(finalText, isUser = true)
+        if (com.cadria.app.voice.ContinuousConversationPolicy.isExplicitEnd(finalText)) {
+            WhatsAppVoiceServices.session.cancel()
+            scope.launch {
+                coordinatorRef.value?.holdForFollowUp()?.join()
+                messages = messages + ChatMessage("Listo.", isUser = false)
+                if (voiceEnabled) ttsController.speak("Listo.")
+                coordinatorRef.value?.finishFollowUp()?.join()
+            }
+            return@rememberUpdatedState
+        }
         when (val outcome = WhatsAppVoiceServices.session.handle(finalText, newWhatsAppMessages)) {
             WhatsAppVoiceOutcome.NotHandled -> {
-                coordinatorRef.value?.onSpeechTerminated()
-                send(finalText, showUserMessage = false)
+                coordinatorRef.value?.holdForFollowUp()
+                send(finalText, showUserMessage = false, originatedFromVoice = true)
             }
             is WhatsAppVoiceOutcome.Prompt,
             is WhatsAppVoiceOutcome.RetryConfirmation,
@@ -251,6 +289,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         }
     }
     val errorHandler = rememberUpdatedState<(SpeechRecognitionError) -> Unit> { error ->
+        cancelFollowUpTimeout()
         val message = when (error) {
             SpeechRecognitionError.NO_MATCH -> "No pude entender lo que dijiste."
             SpeechRecognitionError.SPEECH_TIMEOUT -> "No escuché ninguna voz."
@@ -285,6 +324,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             onPartialResult = { partialResultHandler.value(it) },
             onFinalResult = { finalResultHandler.value(it) },
             onError = { errorHandler.value(it) },
+            onSpeechStarted = { cancelFollowUpTimeout() },
         )
     }
 
@@ -324,6 +364,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
             when (event) {
                 Lifecycle.Event.ON_START -> activityVisible = true
                 Lifecycle.Event.ON_STOP -> {
+                    cancelFollowUpTimeout()
                     activityVisible = false
                     if (activityWhatsAppTurn) {
                         activityWhatsAppTurn = false
@@ -346,6 +387,7 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         lifecycleOwner.lifecycle.addObserver(observer)
         backgroundServiceClient.bind(activityVisible = true)
         onDispose {
+            cancelFollowUpTimeout()
             lifecycleOwner.lifecycle.removeObserver(observer)
             backgroundServiceClient.unbind()
             voiceCoordinator.destroy().invokeOnCompletion { voiceScope.cancel() }
@@ -418,6 +460,8 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                     "No puedo buscar el contacto sin permiso para acceder a tus contactos."
                 Manifest.permission.CALL_PHONE ->
                     "No puedo iniciar la llamada sin el permiso de teléfono."
+                Manifest.permission.CAMERA ->
+                    "No puedo controlar la linterna sin el permiso de cámara."
                 else -> "No puedo continuar sin el permiso solicitado."
             }
             messages = messages + ChatMessage(reply, isUser = false)
@@ -592,6 +636,20 @@ fun ChatScreen(incomingIntent: Intent? = null) {
                 onCalendarClick = { send("Consulta mi calendario") },
                 onNotificationSettingsClick = { openNotificationAccessSettings(context) },
                 onWakeWordLabClick = { openWakeWordLab() },
+                continuousConversation = conversationConfig.enabled,
+                onContinuousConversationChange = { enabled ->
+                    conversationPreferences.setEnabled(enabled)
+                    conversationConfig = conversationPreferences.read()
+                    if (!enabled) {
+                        cancelFollowUpTimeout()
+                        coordinatorRef.value?.cancelActiveSession()
+                    }
+                },
+                followUpSeconds = conversationConfig.followUpSeconds,
+                onFollowUpSecondsChange = { seconds ->
+                    conversationPreferences.setFollowUpSeconds(seconds)
+                    conversationConfig = conversationPreferences.read()
+                },
             )
         },
     )

@@ -21,6 +21,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,7 +51,16 @@ fun SettingsScreen(
     onCalendarClick: () -> Unit,
     onNotificationSettingsClick: () -> Unit,
     onWakeWordLabClick: () -> Unit,
+    continuousConversation: Boolean,
+    onContinuousConversationChange: (Boolean) -> Unit,
+    followUpSeconds: Int,
+    onFollowUpSecondsChange: (Int) -> Unit,
 ) {
+    var personalizationOpen by remember { mutableStateOf(false) }
+    if (personalizationOpen) {
+        PersonalizationScreen(onBack = { personalizationOpen = false })
+        return
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(BackgroundGradient).statusBarsPadding().navigationBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 104.dp),
@@ -60,10 +72,25 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
         }
         item {
+            SettingsGroup("PERSONALIZACIÓN") {
+                SettingAction("Personalización", "Perfil, alias de contactos y lugares", { personalizationOpen = true })
+            }
+        }
+        item {
             SettingsGroup("VOZ") {
                 SettingToggle("Wake word CadrIA", "Activación por voz", wakeWordActive, onWakeWordToggle)
                 SettingToggle("Segundo plano", "Escuchar mientras usas otras apps", backgroundActive, onBackgroundToggle)
                 SettingToggle("Respuestas por voz", "Reproducir respuestas con TTS", voiceEnabled) { onVoiceChange(!voiceEnabled) }
+                SettingToggle(
+                    "Conversación continua",
+                    "Permite seguir hablando sin repetir CadrIA",
+                    continuousConversation,
+                ) { onContinuousConversationChange(!continuousConversation) }
+                if (continuousConversation) {
+                    SettingAction("Ventana de seguimiento", "$followUpSeconds segundos") {
+                        onFollowUpSecondsChange(when (followUpSeconds) { 5 -> 10; 10 -> 15; else -> 5 })
+                    }
+                }
             }
         }
         item {
@@ -83,7 +110,7 @@ fun SettingsScreen(
         }
         item {
             SettingsGroup("INFORMACIÓN") {
-                SettingInfo("CadrIA", "Tu asistente personal", "v1.0")
+                SettingInfo("CadrIA", "Tu asistente personal", "v1.1")
             }
         }
     }

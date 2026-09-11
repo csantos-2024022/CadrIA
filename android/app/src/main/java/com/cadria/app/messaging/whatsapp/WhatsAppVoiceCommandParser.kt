@@ -33,7 +33,7 @@ object WhatsAppVoiceCommandParser {
         "^\\s*(?:mejor\\s+)?(?:m[aá]ndale|env[ií]ale|escr[ií]bele)\\s+(?:un\\s+)?(?:mensaje|whatsapp)?\\s*(?:diciendo\\s+que|que)\\s+(.+?)\\s*[.!?]*$",
         RegexOption.IGNORE_CASE,
     )
-    private val readConversation = Regex("^(?:que (?:me )?(?:escribio|dijo)|que mensaje (?:mando|envio)|lee (?:el )?mensaje de) (.+)$")
+    private val readConversation = Regex("^(?:que (?:me )?(?:escribio|dijo)|que mensaje (?:mando|envio)|lee (?:el )?mensaje de|(?:tengo|hay) mensajes (?:nuevos )?de) (.+)$")
     private val readRecent = setOf(
         "lee mis ultimos mensajes",
         "leeme mis ultimos mensajes",

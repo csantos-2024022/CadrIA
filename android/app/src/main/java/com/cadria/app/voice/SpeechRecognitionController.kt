@@ -32,6 +32,7 @@ class SpeechRecognitionController(
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
     private val onError: (SpeechRecognitionError) -> Unit,
+    private val onSpeechStarted: () -> Unit = {},
     private val onRawError: (Int) -> Unit = {},
 ) : SpeechRecognitionSession {
     private val appContext = context.applicationContext
@@ -100,6 +101,7 @@ class SpeechRecognitionController(
 
                 override fun onBeginningOfSpeech() {
                     updateState(SpeechRecognitionState.LISTENING)
+                    onSpeechStarted()
                 }
 
                 override fun onRmsChanged(rmsdB: Float) = Unit

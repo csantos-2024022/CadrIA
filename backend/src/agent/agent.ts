@@ -30,7 +30,13 @@ y responde de forma conversacional después del resultado de la Tool.
 Puedes proponer WEB_SEARCH solo cuando una pregunta no detectada localmente
 necesite información actual; incluye únicamente una consulta mínima y pública.
 Prioridad de información: petición actual, datos actuales de Tools/APIs,
-contexto vigente, recuerdos relevantes y finalmente conocimiento general.`;
+contexto vigente, recuerdos relevantes y finalmente conocimiento general.
+Para comandos y consultas directas responde en una o dos frases, sin adornos ni
+preguntas genéricas. Para conversación abierta responde de forma natural, cercana
+y sobria. Recomienda ayuda solo si es concreta y útil. Recomendar nunca autoriza
+ejecutar una acción: no llames, envíes, navegues, borres, programes ni modifiques
+nada sin petición o confirmación explícita. No repitas el nombre del usuario ni
+termines cada respuesta con una oferta de ayuda.`;
 
 /**
  * Límite de rondas de Tool Calling en un mismo turno. Es una salvaguarda:
@@ -93,6 +99,11 @@ export async function runAgent(
     webSearchService?: WebSearchCapability;
   } = {},
 ): Promise<AgentResult> {
+  const normalizedTurn = normalizeSpanish(userMessage);
+  if (isConversationEnding(normalizedTurn)) {
+    interactionContext.clearConversation();
+    return { reply: "Listo." };
+  }
   const memoryService = dependencies.memoryService ?? (defaultMemoryService ??= new MemoryService());
   let memoryConversationContext = memoryConversationContexts.get(memoryService);
   if (!memoryConversationContext) {
@@ -199,7 +210,13 @@ if (localResult.handled && localResult.reply) {
   const memoryContext = formatMemoryContext(relevantMemories);
   const conversationalReference = memoryConversationContext.prompt(userMessage);
 
-  const messages: AIMessage[] = [{ role: "user", content: userMessage }];
+  const history: AIMessage[] = shouldUseConversationHistory(normalizedTurn)
+    ? interactionContext.conversationHistory().flatMap(turn => [
+      { role: "user" as const, content: turn.user },
+      { role: "assistant" as const, content: turn.assistant },
+    ])
+    : [];
+  const messages: AIMessage[] = [...history, { role: "user", content: userMessage }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await provider.complete({
@@ -209,9 +226,10 @@ if (localResult.handled && localResult.reply) {
     });
 
     if (response.stopReason !== "tool_use" || !response.toolCalls?.length) {
-return {
-  reply: response.text ?? "(sin respuesta)",
-};    }
+      const result = { reply: response.text ?? "(sin respuesta)" };
+      interactionContext.rememberTurn(userMessage, result.reply);
+      return result;
+    }
 
     for (const call of response.toolCalls) {
       const proposed = validateSemanticAction(call);
@@ -306,4 +324,13 @@ function resolveGeneralFollowUp(message: string): { web?: WebSearchDecision; act
     if (selected?.id.startsWith("https://")) return { action: { type: "OPEN_URL", target: selected.id } };
   }
   return null;
+}
+
+function isConversationEnding(message: string): boolean {
+  return /^(?:gracias(?: cadria)?|eso es todo|listo|terminamos|puedes dejar de escuchar|deja de escuchar)$/u.test(message);
+}
+
+function shouldUseConversationHistory(message: string): boolean {
+  return /^(?:y\b|entonces\b|pero\b|ademas\b|sobre eso\b|que dijiste\b|esa?\b|ese\b|eso\b|lo\b|mmm?\b)/u.test(message) ||
+    /\b(?:eso|ese|esa|anterior|primero|segundo|entonces)\b/u.test(message);
 }

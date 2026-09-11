@@ -14,6 +14,7 @@ enum class BackgroundWakeWordState {
     TTS_SPEAKING,
     RESTORING_WAKE,
     AWAITING_USER,
+    FOLLOW_UP_LISTENING,
 }
 
 data class BackgroundWakeWordStatus(
@@ -32,4 +33,5 @@ data class BackgroundWakeWordStatus(
             state == BackgroundWakeWordState.TTS_SPEAKING ||
             state == BackgroundWakeWordState.RESTORING_WAKE ||
             state == BackgroundWakeWordState.AWAITING_USER
+            || state == BackgroundWakeWordState.FOLLOW_UP_LISTENING
 }
