@@ -27,4 +27,14 @@ class InteractionContextStoreTest {
         assertEquals(InteractionDomain.WEB, store.current()?.currentDomain)
         assertNull(store.current()?.recentEntities?.find { it.id == "1" })
     }
+
+    @Test fun `selects a structured music entity by stable id`() {
+        val store = ConversationContextStore()
+        store.rememberEntities(InteractionDomain.MUSIC, listOf(
+            ContextEntity("song:1", "Mónaco", "Bad Bunny", "SONG"),
+            ContextEntity("song:2", "La Bachata", "Manuel Turizo", "SONG"),
+        ))
+        assertEquals("La Bachata", store.selectEntity("song:2")?.label)
+        assertEquals("SONG", store.current()?.selectedEntity?.type)
+    }
 }

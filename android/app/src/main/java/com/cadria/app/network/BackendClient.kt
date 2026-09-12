@@ -3,6 +3,7 @@ package com.cadria.app.network
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import com.cadria.app.memory.MemoryItem
@@ -28,6 +29,20 @@ data class ChatResponse(
     val reply: String,
     val action: DeviceAction? = null,
     val awaitingFollowUp: Boolean = false,
+    val context: ResponseContext? = null,
+)
+
+data class ResponseContext(
+    val domain: String,
+    val options: List<ResponseContextEntity>,
+    val selected: ResponseContextEntity? = null,
+)
+
+data class ResponseContextEntity(
+    val id: String,
+    val label: String,
+    val detail: String? = null,
+    val type: String? = null,
 )
 
 object BackendClient {
@@ -205,6 +220,7 @@ object BackendClient {
                             reply = json.getString("reply"),
                             action = action,
                             awaitingFollowUp = json.optBoolean("awaitingFollowUp", false),
+                            context = json.optJSONObject("context")?.let(::parseResponseContext),
                         )
                     )
 
@@ -295,6 +311,23 @@ internal fun configureCadriaAuthorization(connection: HttpURLConnection, configu
         connection.setRequestProperty("Authorization", "Bearer $token")
     }
 }
+
+private fun parseResponseContext(json: JSONObject): ResponseContext {
+    val optionsJson = json.optJSONArray("options") ?: JSONArray()
+    val options = List(optionsJson.length()) { parseContextEntity(optionsJson.getJSONObject(it)) }
+    return ResponseContext(
+        domain = json.optString("domain"),
+        options = options,
+        selected = json.optJSONObject("selected")?.let(::parseContextEntity),
+    )
+}
+
+private fun parseContextEntity(json: JSONObject) = ResponseContextEntity(
+    id = json.getString("id"),
+    label = json.getString("label"),
+    detail = json.optString("detail").takeIf(String::isNotBlank),
+    type = json.optString("type").takeIf(String::isNotBlank),
+)
 
 internal fun configureAndWriteJsonRequest(
     connection: HttpURLConnection,

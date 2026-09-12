@@ -44,7 +44,11 @@ fun ChatBubble(text: String, isUser: Boolean, modifier: Modifier = Modifier) {
                 .border(1.dp, border, shape)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+            Text(
+                if (isUser) text else ChatDisplayTextSanitizer.sanitize(text),
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextPrimary,
+            )
         }
     }
 }

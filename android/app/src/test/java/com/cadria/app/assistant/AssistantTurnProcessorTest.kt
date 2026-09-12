@@ -3,6 +3,10 @@ package com.cadria.app.assistant
 import com.cadria.app.device.DeviceActionResult
 import com.cadria.app.network.ChatResponse
 import com.cadria.app.network.DeviceAction
+import com.cadria.app.network.ResponseContext
+import com.cadria.app.network.ResponseContextEntity
+import com.cadria.app.conversation.ConversationContextServices
+import com.cadria.app.conversation.InteractionDomain
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +14,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantTurnProcessorTest {
+    @Test
+    fun `stores structured backend options and selected entity ephemerally`() = runBlocking {
+        ConversationContextServices.store.clear()
+        val context = ResponseContext(
+            domain = "MUSIC",
+            options = listOf(
+                ResponseContextEntity("song:1", "Mónaco", "Bad Bunny", "SONG"),
+                ResponseContextEntity("song:2", "La Bachata", "Manuel Turizo", "SONG"),
+            ),
+            selected = ResponseContextEntity("song:1", "Mónaco", "Bad Bunny", "SONG"),
+        )
+
+        processor(ChatResponse("Mónaco, de Bad Bunny.", context = context)).process("la primera").getOrThrow()
+
+        val stored = ConversationContextServices.store.current()
+        assertEquals(InteractionDomain.MUSIC, stored?.currentDomain)
+        assertEquals("Mónaco", stored?.selectedEntity?.label)
+    }
     @Test
     fun `returns backend reply when no action is requested`() = runBlocking {
         val processor = processor(ChatResponse("Son las diez"))

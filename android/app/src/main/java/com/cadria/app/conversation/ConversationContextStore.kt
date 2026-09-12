@@ -22,8 +22,8 @@ data class ConversationContextSnapshot(
     val updatedAt: Long,
 )
 
-enum class InteractionDomain { CONTACTS, NOTIFICATIONS, REMINDERS, CALENDAR, WEB, MEDIA, APPS, ROUTINE }
-data class ContextEntity(val id: String, val label: String, val detail: String? = null)
+enum class InteractionDomain { CONTACTS, NOTIFICATIONS, REMINDERS, CALENDAR, WEB, MEDIA, MUSIC, APPS, ROUTINE }
+data class ContextEntity(val id: String, val label: String, val detail: String? = null, val type: String? = null)
 
 class ConversationContextStore(
     private val ttlMillis: Long = 3 * 60_000L,
@@ -123,6 +123,13 @@ class ConversationContextStore(
     fun selectEntity(index: Int): ContextEntity? = synchronized(lock) {
         val current = validLocked() ?: return@synchronized null
         val selected = current.recentEntities.getOrNull(index) ?: return@synchronized null
+        context = current.copy(selectedEntity = selected, updatedAt = now())
+        selected
+    }
+
+    fun selectEntity(id: String): ContextEntity? = synchronized(lock) {
+        val current = validLocked() ?: return@synchronized null
+        val selected = current.recentEntities.singleOrNull { it.id == id } ?: return@synchronized null
         context = current.copy(selectedEntity = selected, updatedAt = now())
         selected
     }

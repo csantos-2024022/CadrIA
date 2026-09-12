@@ -17,6 +17,7 @@ import type { WebSearchDecision, WebSource } from "../web/WebSearchModels.js";
 import { resolveSafeMemoryPreference } from "../memory/SafeMemoryPreferenceResolver.js";
 import { MemoryConversationContext } from "../memory/MemoryConversationContext.js";
 import { InteractionContext } from "../conversation/InteractionContext.js";
+import { MusicRecommendationContext, presentMusicRecommendationsTool } from "../media/youtube/MusicRecommendationContext.js";
 import { normalizeSpanish } from "./spanishNormalizer.js";
 
 const SYSTEM_PROMPT = `Eres CadrIA, un asistente personal para Android.
@@ -35,7 +36,9 @@ Para comandos y consultas directas responde en una o dos frases, sin adornos ni
 preguntas genéricas. Para conversación abierta responde de forma natural, cercana
 y sobria. Recomienda ayuda solo si es concreta y útil. Recomendar nunca autoriza
 ejecutar una acción: no llames, envíes, navegues, borres, programes ni modifiques
-nada sin petición o confirmación explícita. No repitas el nombre del usuario ni
+nada sin petición o confirmación explícita. Para recomendar canciones concretas
+usa siempre presentMusicRecommendations con título y artista; no escribas una
+lista de canciones solo como prosa. No repitas el nombre del usuario ni
 termines cada respuesta con una oferta de ayuda.`;
 
 /**
@@ -57,6 +60,11 @@ export type AgentResult = {
   reply: string;
   sources?: WebSource[];
   awaitingFollowUp?: boolean;
+  context?: {
+    domain: string;
+    options: Array<{ id: string; label: string; detail?: string; type?: string }>;
+    selected?: { id: string; label: string; detail?: string; type?: string };
+  };
   action?: {
     type: string;
     target?: string;
@@ -83,7 +91,8 @@ const memoryInteractions = new WeakMap<MemoryService, {
   context: MemoryInteractionContext;
 }>();
 const memoryConversationContexts = new WeakMap<MemoryService, MemoryConversationContext>();
-const interactionContext = new InteractionContext();
+const sharedInteractionContext = new InteractionContext();
+const sharedRecommendationContext = new MusicRecommendationContext(sharedInteractionContext);
 
 
 export async function runAgent(
@@ -97,8 +106,11 @@ export async function runAgent(
     memorySuggestionEngine?: MemorySuggestionEngine;
     memoryInteractionContext?: MemoryInteractionContext;
     webSearchService?: WebSearchCapability;
+    interactionContext?: InteractionContext;
+    recommendationContext?: MusicRecommendationContext;
   } = {},
 ): Promise<AgentResult> {
+  const interactionContext = dependencies.interactionContext ?? sharedInteractionContext;
   const normalizedTurn = normalizeSpanish(userMessage);
   if (isConversationEnding(normalizedTurn)) {
     interactionContext.clearConversation();
@@ -142,16 +154,31 @@ export async function runAgent(
   }
   const clarification = musicContext.handle(userMessage);
   if (clarification) return clarification;
-  const generalFollowUp = resolveGeneralFollowUp(userMessage);
+  const recommendationContext = dependencies.recommendationContext ??
+    (interactionContext === sharedInteractionContext
+      ? sharedRecommendationContext
+      : new MusicRecommendationContext(interactionContext));
+  const recommendationFollowUp = recommendationContext.resolve(userMessage);
+  if (recommendationFollowUp?.result) {
+    const result = recommendationFollowUp.result;
+    if (result.action?.type === "MEDIA_SEARCH_AND_PLAY" && result.action.query) {
+      const resolution = await resolver.resolve(result.action.query);
+      if (resolution.status === "RESOLVED") return { ...result, action: { ...result.action, videoId: resolution.videoId } };
+      if (resolution.status === "NEEDS_CONFIRMATION") return { ...musicContext.begin(resolution.query, resolution.candidates), context: result.context };
+    }
+    return result;
+  }
+  const contextualUserMessage = recommendationFollowUp?.contextualPrompt ?? userMessage;
+  const generalFollowUp = resolveGeneralFollowUp(userMessage, interactionContext);
   if (generalFollowUp?.action) return { reply: "Abriendo el resultado.", action: generalFollowUp.action };
-  if (generalFollowUp?.web) return performWebSearch(provider, generalFollowUp.web, dependencies.webSearchService);
+  if (generalFollowUp?.web) return performWebSearch(provider, generalFollowUp.web, interactionContext, dependencies.webSearchService);
   // Las búsquedas web explícitas deben preceder al router multimedia, cuyo
   // vocabulario también incluye "busca". Las inferidas siguen detrás de las
   // funciones locales para que hora, batería, etc. nunca usen Internet.
   const explicitWebDecision = isExplicitWebSearch(userMessage) ? routeWebSearch(userMessage) : null;
   if (explicitWebDecision) {
     if (explicitWebDecision.needsLocation) return { reply: "¿En qué ciudad o zona quieres que busque?" };
-    return performWebSearch(provider, explicitWebDecision, dependencies.webSearchService);
+    return performWebSearch(provider, explicitWebDecision, interactionContext, dependencies.webSearchService);
   }
   // ─────────────────────────────────────────────
   // 1. Intentar resolver localmente
@@ -183,7 +210,7 @@ if (localResult.handled && localResult.reply) {
   const webDecision = routeWebSearch(userMessage);
   if (webDecision) {
     if (webDecision.needsLocation) return { reply: "¿En qué ciudad o zona quieres que busque?" };
-    return performWebSearch(provider, webDecision, dependencies.webSearchService);
+    return performWebSearch(provider, webDecision, interactionContext, dependencies.webSearchService);
   }
 
   const suggestion = dependencies.memorySuggestionEngine || process.env.DATABASE_URL
@@ -216,13 +243,13 @@ if (localResult.handled && localResult.reply) {
       { role: "assistant" as const, content: turn.assistant },
     ])
     : [];
-  const messages: AIMessage[] = [...history, { role: "user", content: userMessage }];
+  const messages: AIMessage[] = [...history, { role: "user", content: contextualUserMessage }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await provider.complete({
       messages,
       systemPrompt: SYSTEM_PROMPT + memoryContext + conversationalReference,
-      tools: [semanticActionTool, ...toolDefinitions],
+      tools: [presentMusicRecommendationsTool, semanticActionTool, ...toolDefinitions],
     });
 
     if (response.stopReason !== "tool_use" || !response.toolCalls?.length) {
@@ -232,9 +259,11 @@ if (localResult.handled && localResult.reply) {
     }
 
     for (const call of response.toolCalls) {
+      const recommendations = recommendationContext.begin(call);
+      if (recommendations) return recommendations;
       const proposed = validateSemanticAction(call);
       if (proposed?.action?.type === "WEB_SEARCH" && proposed.action.query) {
-        return performWebSearch(provider, { query: proposed.action.query, topic: "GENERAL" }, dependencies.webSearchService);
+        return performWebSearch(provider, { query: proposed.action.query, topic: "GENERAL" }, interactionContext, dependencies.webSearchService);
       }
       if (proposed) return proposed;
     }
@@ -284,6 +313,7 @@ return {
 async function performWebSearch(
   provider: AIProvider,
   decision: WebSearchDecision,
+  interactionContext: InteractionContext,
   injected?: WebSearchCapability,
 ): Promise<AgentResult> {
   const service = injected ?? (defaultWebSearchService ??= new WebSearchService());
@@ -310,7 +340,7 @@ async function performWebSearch(
   }
 }
 
-function resolveGeneralFollowUp(message: string): { web?: WebSearchDecision; action?: AgentResult["action"] } | null {
+function resolveGeneralFollowUp(message: string, interactionContext: InteractionContext): { web?: WebSearchDecision; action?: AgentResult["action"] } | null {
   const normalized = normalizeSpanish(message);
   const current = interactionContext.get("WEB");
   if (!current) return null;

@@ -14,6 +14,9 @@ import com.cadria.app.apps.AppActionController
 import com.cadria.app.device.state.AndroidDeviceStateProvider
 import com.cadria.app.device.state.DeviceStateController
 import com.cadria.app.capabilities.CapabilityController
+import com.cadria.app.conversation.ContextEntity
+import com.cadria.app.conversation.ConversationContextServices
+import com.cadria.app.conversation.InteractionDomain
 
 enum class AssistantActionStatus {
     NOT_REQUESTED,
@@ -77,6 +80,16 @@ class AssistantTurnProcessor(
     }
 
     private fun processResponse(response: ChatResponse): AssistantTurnResult {
+        response.context?.let { remote ->
+            val domain = runCatching { InteractionDomain.valueOf(remote.domain) }.getOrNull()
+            if (domain != null) {
+                ConversationContextServices.store.rememberEntities(
+                    domain,
+                    remote.options.map { ContextEntity(it.id, it.label, it.detail, it.type) },
+                )
+                remote.selected?.let { ConversationContextServices.store.selectEntity(it.id) }
+            }
+        }
         val action = response.action
             ?: return AssistantTurnResult(
                 reply = response.reply,

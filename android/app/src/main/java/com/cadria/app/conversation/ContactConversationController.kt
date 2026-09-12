@@ -26,15 +26,23 @@ class ContactConversationController(
 
         if (message in LIST_CURRENT) return describeCurrentCandidates()
         if (message in CURRENT_NUMBERS) return describeCurrentNumbers()
-        parseOrdinal(message)?.let { return selectOrdinal(it) }
+        if (hasContactCandidates()) {
+            parseOrdinal(message)?.let { return selectOrdinal(it) }
+        }
         parseLabel(message)?.let { return selectLabel(it) }
         if (message in CALL_REFERENCE) return callSelected()
         if (message in WHATSAPP_REFERENCE) {
             return ChatResponse(if (resolveSelectedContact() == null) "¿A quién quieres enviarle el WhatsApp?" else "¿Qué mensaje quieres enviarle?")
         }
-        if (message in BARE_REFERENCES) return ChatResponse("¿A cuál te refieres?")
+        if (message in BARE_REFERENCES && hasContactReference()) return ChatResponse("¿A cuál te refieres?")
         return null
     }
+
+    private fun hasContactCandidates(): Boolean = context.current()?.contactCandidates?.isNotEmpty() == true
+
+    private fun hasContactReference(): Boolean = context.current()?.let {
+        it.selectedContact != null || it.contactCandidates.isNotEmpty() || it.lastPerson != null
+    } == true
 
     private fun searchAndDescribe(query: String, countOnly: Boolean): ChatResponse = when (val result = contacts.search(query)) {
         ContactSearchResult.PermissionRequired -> ChatResponse("Necesito permiso para acceder a tus contactos.")

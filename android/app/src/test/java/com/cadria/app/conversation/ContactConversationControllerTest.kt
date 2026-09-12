@@ -58,6 +58,13 @@ class ContactConversationControllerTest {
         assertNull(response?.action)
     }
 
+    @Test fun `ordinal sin contexto de contactos queda disponible para otros dominios`() {
+        val controller = ContactConversationController(directory(), ConversationContextStore())
+
+        assertNull(controller.handle("La primera"))
+        assertNull(controller.handle("Esa"))
+    }
+
     @Test fun `contexto expirado nunca ejecuta`() {
         var now = 1_000L
         val store = ConversationContextStore(ttlMillis = 180_000L, now = { now })

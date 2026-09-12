@@ -1,5 +1,5 @@
-export type InteractionDomain = "CALENDAR" | "WEB" | "CONTACTS" | "NOTIFICATIONS" | "MEDIA" | "REMINDERS";
-export type ContextEntity = { id: string; label: string; detail?: string };
+export type InteractionDomain = "CALENDAR" | "WEB" | "CONTACTS" | "NOTIFICATIONS" | "MEDIA" | "MUSIC" | "REMINDERS";
+export type ContextEntity = { id: string; label: string; detail?: string; type?: "SONG" | "ARTIST" | "WEB_RESULT" | "EVENT" | "CONTACT" | "PLACE" | "CONVERSATION" };
 export type ConversationTurn = { user: string; assistant: string; updatedAt: number };
 
 export type InteractionSnapshot = {
@@ -27,6 +27,12 @@ export class InteractionContext {
   }
   select(index: number): ContextEntity | undefined {
     const current = this.get(); const selected = index < 0 ? current?.recent.at(index) : current?.recent[index];
+    if (current && selected) this.value = { ...current, selected, updatedAt: this.now() };
+    return selected;
+  }
+  selectEntity(entity: ContextEntity): ContextEntity | undefined {
+    const current = this.get();
+    const selected = current?.recent.find(candidate => candidate.id === entity.id);
     if (current && selected) this.value = { ...current, selected, updatedAt: this.now() };
     return selected;
   }

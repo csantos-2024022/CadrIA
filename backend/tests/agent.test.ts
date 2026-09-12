@@ -8,6 +8,22 @@ import { MemoryService } from "../src/memory/MemoryService.js";
 import type { MemoryRepository } from "../src/memory/MemoryRepository.js";
 
 describe("runAgent", () => {
+  it("requires structured metadata for concrete song recommendations", async () => {
+    const provider = new MockProvider([{
+      stopReason: "tool_use",
+      toolCalls: [{
+        id: "songs",
+        name: "presentMusicRecommendations",
+        input: { songs: [{ title: "Mónaco", artist: "Bad Bunny" }, { title: "La Bachata", artist: "Manuel Turizo" }] },
+      }],
+    }]);
+    const result = await runAgent(provider, "recomiéndame canciones");
+    expect(result.context).toMatchObject({ domain: "MUSIC" });
+    expect(result.context?.options).toHaveLength(2);
+    expect(provider.calls[0].tools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "presentMusicRecommendations" }),
+    ]));
+  });
   it("uses bounded ephemeral history only for a conversational reference", async () => {
     const provider = new MockProvider([
       { text: "Suena agotador.", stopReason: "end_turn" },

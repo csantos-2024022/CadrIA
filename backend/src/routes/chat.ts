@@ -25,6 +25,7 @@ export async function chatRoutes(app: FastifyInstance, provider: AIProvider) {
         action: result.action,
         awaitingFollowUp: result.awaitingFollowUp ?? false,
         sources: result.sources,
+        context: result.context,
       };
     } catch (err) {
   const error = err as {
