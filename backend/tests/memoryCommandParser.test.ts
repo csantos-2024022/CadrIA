@@ -12,6 +12,29 @@ describe("MemoryCommandParser", () => {
     });
   });
 
+  it.each([
+    "Recuerda que me llamo Cristian",
+    "Recuerda que mi nombre es Cristian",
+    "Recuerda que puedes llamarme Cristian",
+    "Quiero que recuerdes que me llamo Cristian",
+    "Guarda que llámame Cristian",
+  ])("normaliza variantes explícitas del nombre preferido: %s", (message) => {
+    expect(parseMemoryCommand(message)).toMatchObject({
+      type: "SAVE",
+      draft: { key: "nombre preferido", normalizedKey: "nombre preferido", value: "Cristian", category: "person" },
+    });
+  });
+
+  it.each(["Me llamo Cristian", "Mi nombre es Cristian", "Puedes llamarme Cristian"])(
+    "no persiste sin confirmación una declaración de perfil: %s",
+    (message) => expect(parseMemoryCommand(message)).toBeNull(),
+  );
+
+  it.each(["¿Cómo me llamo?", "¿Cuál es mi nombre?", "¿Qué nombre tienes guardado?"])(
+    "consulta el nombre mediante la clave canónica: %s",
+    (message) => expect(parseMemoryCommand(message)).toMatchObject({ type: "QUERY", normalizedQuery: "nombre preferido" }),
+  );
+
   it("consulta la preferencia de aplicación musical con una clave canónica", () => {
     expect(parseMemoryCommand("¿Qué aplicación de música prefiero?")).toMatchObject({
       type: "QUERY", normalizedQuery: "aplicacion musica",

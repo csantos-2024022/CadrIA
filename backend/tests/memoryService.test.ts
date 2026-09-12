@@ -23,6 +23,21 @@ describe("MemoryService", () => {
     expect(await service.deleteById(name.id)).toBe(true);
     expect(await service.listActive()).toHaveLength(2);
   });
+  it("guarda actualiza consulta y elimina nombres naturales sin duplicarlos", async () => {
+    const service = new MemoryService(new InMemoryRepository());
+    for (const command of [
+      "Recuerda que me llamo Cristian",
+      "Recuerda que mi nombre es Cristian",
+      "Recuerda que puedes llamarme Cristian",
+      "Quiero que recuerdes que me llamo Cristian",
+    ]) await service.route(command);
+    expect(await service.listActive()).toHaveLength(1);
+    expect((await service.route("¿Cómo me llamo?")).reply).toBe("Te llamas Cristian.");
+    expect((await service.route("Recuerda que mi nombre es Chris")).reply).toBe("Listo, ahora recordaré que puedo llamarte Chris.");
+    expect(await service.listActive()).toHaveLength(1);
+    expect((await service.route("Olvida mi nombre")).reply).toBe("Listo, lo olvidé.");
+    expect((await service.route("¿Cuál es mi nombre?")).reply).toBe("No tengo nada guardado sobre eso.");
+  });
   it("perfil no guarda afirmaciones implicitas y rechaza secretos", async () => {
     const service = new MemoryService(new InMemoryRepository());
     expect((await service.route("Mi proyecto principal se llama CadrIA")).handled).toBe(false);

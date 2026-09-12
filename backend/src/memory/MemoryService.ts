@@ -127,12 +127,14 @@ function tokenSet(value: string): Set<string> {
 }
 
 function updateReply(memory: MemoryRecord): string {
+  if (memory.normalizedKey === "nombre preferido") return `Listo, ahora recordaré que puedo llamarte ${memory.value}.`;
   if (["pet", "person"].includes(memory.category)) return `Listo, ahora recordaré que ${memory.key} se llama ${memory.value}.`;
   if (memory.category === "preference") return `Listo, ahora recordaré que prefieres ${memory.value}.`;
   return `Listo, ahora recordaré que tu ${memory.key} es ${memory.value}.`;
 }
 
 function queryReply(memory: MemoryRecord): string {
+  if (memory.normalizedKey === "nombre preferido") return `Te llamas ${memory.value}.`;
   if (["pet", "person"].includes(memory.category)) return `Tu ${memory.key} se llama ${memory.value}.`;
   if (memory.category === "preference") return `Recuerdo que prefieres ${memory.value}.`;
   if (/\bfavorit[oa]s?\b/iu.test(memory.key)) return `Tu ${memory.key} es el ${memory.value}.`;
@@ -140,6 +142,7 @@ function queryReply(memory: MemoryRecord): string {
 }
 
 function summaryFact(memory: MemoryRecord): string {
+  if (memory.normalizedKey === "nombre preferido") return `puedo llamarte ${memory.value}`;
   if (memory.category === "preference") return `prefieres ${memory.value}`;
   if (["pet", "person"].includes(memory.category)) return `${memory.key} se llama ${memory.value}`;
   return `${memory.key}: ${memory.value}`;

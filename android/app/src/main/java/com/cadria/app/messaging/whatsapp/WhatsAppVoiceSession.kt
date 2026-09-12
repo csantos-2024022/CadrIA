@@ -73,14 +73,16 @@ class WhatsAppVoiceSession(
             is WhatsAppVoiceCommand.ReadConversation -> command.target
             is WhatsAppVoiceCommand.NewMessage -> command.target
             is WhatsAppVoiceCommand.Reply -> command.target
+            is WhatsAppVoiceCommand.OpenConversation -> command.target
             else -> null
         }
         target?.let { targetProblem(it) }?.let { return@synchronized WhatsAppVoiceOutcome.Completed(it) }
         when (command) {
             null -> WhatsAppVoiceOutcome.NotHandled
-            is WhatsAppVoiceCommand.Reply -> prepareReplyLocked(command)
+            is WhatsAppVoiceCommand.Reply -> prepareReplyLocked(command, newMessages)
             is WhatsAppVoiceCommand.NewMessage -> prepareNewMessageLocked(command, newMessages)
             is WhatsAppVoiceCommand.NewMessageToReference -> prepareReferencedMessageLocked(command, newMessages)
+            is WhatsAppVoiceCommand.OpenConversation -> openConversationLocked(command.target, newMessages)
             is WhatsAppVoiceCommand.ReadConversation -> readConversationLocked(command.target)
             WhatsAppVoiceCommand.ReadRecent -> readRecentLocked()
             WhatsAppVoiceCommand.ListRecentSenders -> listRecentSendersLocked()
@@ -149,7 +151,10 @@ class WhatsAppVoiceSession(
         context = null
     }
 
-    private fun prepareReplyLocked(command: WhatsAppVoiceCommand.Reply): WhatsAppVoiceOutcome {
+    private fun prepareReplyLocked(
+        command: WhatsAppVoiceCommand.Reply,
+        newMessages: NewWhatsAppMessageController?,
+    ): WhatsAppVoiceOutcome {
         if (command.target != null && ordinalIndex(ContactNormalizer.normalize(command.target)) != null &&
             generalContext.current()?.recentConversationIds.isNullOrEmpty()
         ) return WhatsAppVoiceOutcome.Completed("¿A cuál conversación te refieres?")
@@ -157,7 +162,10 @@ class WhatsAppVoiceSession(
             when (val result = resolveConversationLocked(command.target)) {
                 is ConversationMatch.Found -> result.conversation
                 is ConversationMatch.Ambiguous -> return WhatsAppVoiceOutcome.Completed("Encontré más de una conversación. ¿Con quién quieres responder?")
-                ConversationMatch.NotFound -> return WhatsAppVoiceOutcome.Completed("No encontré una conversación activa con ${command.target}.")
+                ConversationMatch.NotFound -> return prepareNewMessageLocked(
+                    WhatsAppVoiceCommand.NewMessage(command.target, null, command.message),
+                    newMessages,
+                )
             }
         } else {
             val validContext = context?.takeIf { it.expiresAt > now() }
@@ -167,7 +175,12 @@ class WhatsAppVoiceSession(
             } ?: return WhatsAppVoiceOutcome.Completed("¿A quién quieres responderle?")
         }
         val prepared = replyController.prepare(conversation.id, command.message)
-        val attempt = prepared.attempt ?: return WhatsAppVoiceOutcome.Completed(prepared.message)
+        val attempt = prepared.attempt ?: return if (command.target != null) {
+            prepareNewMessageLocked(
+                WhatsAppVoiceCommand.NewMessage(command.target, null, command.message),
+                newMessages,
+            )
+        } else WhatsAppVoiceOutcome.Completed(prepared.message)
         val timestamp = now()
         val recipient = conversation.title ?: "la conversación"
         pending = PendingMessage(
@@ -177,6 +190,21 @@ class WhatsAppVoiceSession(
         )
         context = ConversationContext(conversation.id, attempt.notificationKey, timestamp + contextTtlMillis)
         return WhatsAppVoiceOutcome.Prompt("Voy a responderle a $recipient: ${command.message}. ¿Lo envío?")
+    }
+
+    private fun openConversationLocked(
+        target: String,
+        controller: NewWhatsAppMessageController?,
+    ): WhatsAppVoiceOutcome {
+        if (controller == null) return WhatsAppVoiceOutcome.Completed("No puedo abrir WhatsApp en este momento.")
+        return when (val result = controller.prepareConversation(target)) {
+            is NewWhatsAppPreparation.Error -> WhatsAppVoiceOutcome.Completed(result.speech)
+            is NewWhatsAppPreparation.Ready -> WhatsAppVoiceOutcome.NewMessageConfirmed(
+                prepared = result.message,
+                nonce = UUID.randomUUID().toString(),
+                speech = "Abriendo WhatsApp con ${result.message.recipient}.",
+            )
+        }
     }
 
     private fun confirmLocked(text: String): WhatsAppVoiceOutcome {
@@ -308,12 +336,35 @@ class WhatsAppVoiceSession(
     }
 
     private fun resolveConversationLocked(target: String): ConversationMatch {
-        val ordinal = ordinalIndex(ContactNormalizer.normalize(target))
+        val normalized = ContactNormalizer.normalize(target)
+        val contextualId = contextualConversationId(normalized)
+        if (contextualId != null) {
+            val conversation = conversations().singleOrNull { it.id == contextualId }
+                ?: return ConversationMatch.NotFound
+            return ConversationMatch.Found(conversation)
+        }
+        if (normalized in CONTEXT_REFERENCES) return ConversationMatch.NotFound
+        val ordinal = ordinalIndex(normalized)
         if (ordinal == null) return match(target)
         val ids = generalContext.current()?.recentConversationIds.orEmpty()
         if (ordinal !in ids.indices) return ConversationMatch.NotFound
         val conversation = conversations().singleOrNull { it.id == ids[ordinal] } ?: return ConversationMatch.NotFound
         return ConversationMatch.Found(conversation)
+    }
+
+    private fun contextualConversationId(value: String): String? {
+        val current = generalContext.current() ?: return null
+        if (value in setOf("esa", "ese", "a esa", "a ese")) return current.selectedConversationId
+        val selected = current.selectedConversationId ?: return null
+        val ids = current.recentConversationIds
+        if (value in setOf("la otra", "el otro", "a la otra", "al otro") && ids.size == 2) {
+            return ids.singleOrNull { it != selected }
+        }
+        if (value in setOf("la anterior", "el anterior", "a la anterior", "al anterior")) {
+            val index = ids.indexOf(selected)
+            return ids.getOrNull(index - 1)
+        }
+        return null
     }
 
     private fun ordinalIndex(value: String): Int? = when (value) {
@@ -350,6 +401,10 @@ class WhatsAppVoiceSession(
     private companion object {
         const val NO_RECENT_MESSAGES = "No tengo mensajes recientes disponibles."
         const val MAX_SPOKEN_MESSAGE_CHARS = 240
+        val CONTEXT_REFERENCES = setOf(
+            "esa", "ese", "a esa", "a ese", "la otra", "el otro", "a la otra", "al otro",
+            "la anterior", "el anterior", "a la anterior", "al anterior",
+        )
     }
 }
 
@@ -357,6 +412,7 @@ object WhatsAppVoiceServices {
     @Volatile private var aliasMatcher: ((String) -> ConversationMatch)? = null
     @Volatile private var aliasProblem: ((String) -> String?)? = null
     fun configureAliases(context: android.content.Context) {
+        NotificationAccessStatus.requestReconnectIfNeeded(context)
         val store = com.cadria.app.personalization.AndroidPersonalizationStore.get(context)
         val contacts = com.cadria.app.contacts.AndroidContactRepository(context)
         aliasProblem = { query ->

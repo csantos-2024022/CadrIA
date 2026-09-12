@@ -18,6 +18,18 @@ class NewWhatsAppMessageController(
 ) {
     fun prepare(target: String, preferredLabel: String?, message: String): NewWhatsAppPreparation {
         if (message.isBlank()) return NewWhatsAppPreparation.Error("El mensaje está vacío.")
+        return prepareTarget(target, preferredLabel, message, allowEmpty = false)
+    }
+
+    fun prepareConversation(target: String): NewWhatsAppPreparation =
+        prepareTarget(target, null, "", allowEmpty = true)
+
+    private fun prepareTarget(
+        target: String,
+        preferredLabel: String?,
+        message: String,
+        allowEmpty: Boolean,
+    ): NewWhatsAppPreparation {
         val resolved = when (val result = contacts.resolve(target, preferredLabel)) {
             ContactResolution.PermissionRequired -> return NewWhatsAppPreparation.Error("Necesito permiso para acceder a tus contactos.")
             ContactResolution.NotFound -> return NewWhatsAppPreparation.Error("No encontré un contacto llamado $target.")
@@ -25,11 +37,21 @@ class NewWhatsAppMessageController(
             is ContactResolution.MultipleNumbers -> return NewWhatsAppPreparation.Error("${result.contact.displayName} tiene más de un número. Necesito que elijas cuál.")
             is ContactResolution.Found -> result
         }
-        return prepareResolved(resolved.contact, resolved.phone, message)
+        return prepareResolvedInternal(resolved.contact, resolved.phone, message, allowEmpty)
     }
 
     fun prepareResolved(contact: ContactCandidate, phone: ContactPhone, message: String): NewWhatsAppPreparation {
         if (message.isBlank()) return NewWhatsAppPreparation.Error("El mensaje está vacío.")
+        return prepareResolvedInternal(contact, phone, message, allowEmpty = false)
+    }
+
+    private fun prepareResolvedInternal(
+        contact: ContactCandidate,
+        phone: ContactPhone,
+        message: String,
+        allowEmpty: Boolean,
+    ): NewWhatsAppPreparation {
+        if (!allowEmpty && message.isBlank()) return NewWhatsAppPreparation.Error("El mensaje está vacío.")
         val directory = contacts as? ContactDirectory
         val freshContact = if (directory == null) contact else directory.contact(contact.contactId)
             ?: return NewWhatsAppPreparation.Error("Ese contacto ya no está disponible.")

@@ -124,6 +124,47 @@ class NewWhatsAppMessageTest {
         )
     }
 
+    @Test fun `abre conversacion concreta sin inventar aplicacion de mensajes generica`() {
+        val contact = contact()
+        val messages = controller(ContactResolution.Found(contact, contact.phones.single()))
+        val session = WhatsAppVoiceSession(conversations = { emptyList() })
+
+        assertEquals(
+            WhatsAppVoiceCommand.OpenConversation("mamá"),
+            WhatsAppVoiceCommandParser.parse("Abre WhatsApp con mamá"),
+        )
+        assertEquals(
+            WhatsAppVoiceCommand.OpenConversation("mamá"),
+            WhatsAppVoiceCommandParser.parse("Escríbele a mamá"),
+        )
+        val outcome = session.handle("Abre WhatsApp con mamá", messages) as WhatsAppVoiceOutcome.NewMessageConfirmed
+        assertEquals("", outcome.prepared.message)
+        assertEquals("https://wa.me/50255551234", WhatsAppConversationLauncher.clickToChatUrl(outcome.prepared.phoneDigits, ""))
+    }
+
+    @Test fun `respuesta sin RemoteInput usa fallback visible y conserva confirmacion`() {
+        val contact = contact()
+        val messages = controller(ContactResolution.Found(contact, contact.phones.single()))
+        val session = WhatsAppVoiceSession(
+            conversations = { emptyList() },
+            match = { ConversationMatch.NotFound },
+            now = { 1_000L },
+        )
+
+        val prompt = session.handle("Respóndele a mamá que ya voy", messages)
+
+        assertTrue(prompt is WhatsAppVoiceOutcome.Prompt)
+        val confirmed = session.handle("sí", messages) as WhatsAppVoiceOutcome.NewMessageConfirmed
+        assertEquals("ya voy", confirmed.prepared.message)
+    }
+
+    @Test fun `consultas naturales de alias permanecen locales`() {
+        val session = WhatsAppVoiceSession(conversations = { emptyList() })
+        listOf("¿Tengo algo de mamá?", "¿Tengo mensajes de mamá?").forEach {
+            assertTrue(session.handle(it) is WhatsAppVoiceOutcome.Completed)
+        }
+    }
+
     @Test fun `mensaje nuevo requiere confirmacion y solo se prepara una vez`() {
         val contact = contact()
         val newMessages = controller(ContactResolution.Found(contact, contact.phones.single()))

@@ -34,6 +34,9 @@ export function parseMemoryCommand(rawMessage: string): MemoryCommand | null {
     /^(?:cadria[,:]?\s*)?c[oó]mo\s+se\s+llama\s+(?:mi|mis|el|la)\s+(.+)$/iu,
     /^(?:cadria[,:]?\s*)?qu[eé]\s+(aplicaci[oó]n\s+de\s+m[uú]sica)\s+prefiero$/iu,
   ]);
+  if (/^(?:cadria[,:]?\s*)?(?:c[oó]mo\s+me\s+llamo|cu[aá]l\s+es\s+mi\s+nombre|qu[eé]\s+nombre\s+tienes\s+guardado)$/iu.test(message)) {
+    return queryCommand("QUERY", "nombre preferido");
+  }
   return query ? queryCommand("QUERY", query) : null;
 }
 
@@ -67,7 +70,7 @@ function parseDraft(rawFact: string): MemoryCommand | null {
 // Stable keys make equivalent explicit statements upsert the same Memory V1 record.
 function parseProfileFact(fact: string): MemoryCommand | null {
   const patterns: [RegExp, string, MemoryCategory][] = [
-    [/^(?:puedes llamarme|ll[aá]mame|mi nombre preferido es)\s+(.+)$/iu, "nombre preferido", "person"],
+    [/^(?:me llamo|mi nombre es|puedes llamarme|ll[aá]mame|mi nombre preferido es)\s+(.+)$/iu, "nombre preferido", "person"],
     [/^mi aplicaci[oó]n de m[uú]sica (?:favorita|preferida) es\s+(.+)$/iu, "aplicación de música", "preference"],
     [/^prefiero\s+(respuestas?\s+.+)$/iu, "preferencias de respuesta", "preference"],
     [/^mi proyecto principal (?:se llama|es)\s+(.+)$/iu, "proyecto principal", "project"],

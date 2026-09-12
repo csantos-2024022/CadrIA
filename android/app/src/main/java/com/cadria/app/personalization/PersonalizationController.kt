@@ -107,7 +107,7 @@ class PersonalizationController(
             return ChatResponse("¿Quieres guardar ese lugar como ${it[1]}?", awaitingFollowUp = true)
         }
         // Declarative facts are proposals, not implicit writes. Explicit Memory V1 commands pass through.
-        if (Regex("^(?:mi (?:aplicacion de musica favorita|nombre preferido|proyecto principal|lugar de trabajo)|puedes llamarme) .+").matches(text)) {
+        if (Regex("^(?:mi (?:aplicacion de musica favorita|nombre preferido|nombre|proyecto principal|lugar de trabajo) (?:es |se llama )?|me llamo |puedes llamarme ).+").matches(text)) {
             profile = originalInput to (now() + 90_000)
             return ChatResponse("¿Quieres que guarde ese dato en tu perfil?", awaitingFollowUp = true)
         }

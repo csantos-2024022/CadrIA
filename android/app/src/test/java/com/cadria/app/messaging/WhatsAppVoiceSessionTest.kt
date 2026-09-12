@@ -171,6 +171,28 @@ class WhatsAppVoiceSessionTest {
         assertEquals("¿A cuál conversación te refieres?", outcome.speech)
     }
 
+    @Test fun `esa la otra y anterior usan solo el contexto temporal`() {
+        val first = conversationWithMessages("first", "Primera", listOf("Uno"), 2_000)
+        val second = conversationWithMessages("second", "Segunda", listOf("Dos"), 1_000)
+        val context = ConversationContextStore()
+        val session = WhatsAppVoiceSession(
+            conversations = { listOf(first, second) },
+            generalContext = context,
+        )
+        session.handle("¿Quién me escribió?")
+        session.handle("¿Qué dijo la segunda?")
+
+        assertTrue((session.handle("¿Qué dijo esa?") as WhatsAppVoiceOutcome.Completed).speech.startsWith("Segunda"))
+        assertTrue((session.handle("¿Qué dijo la otra?") as WhatsAppVoiceOutcome.Completed).speech.startsWith("Primera"))
+        session.handle("¿Qué dijo la segunda?")
+        assertTrue((session.handle("¿Qué dijo la anterior?") as WhatsAppVoiceOutcome.Completed).speech.startsWith("Primera"))
+    }
+
+    @Test fun `referencia sin contexto no elige arbitrariamente`() {
+        val outcome = Fixture().session.handle("¿Qué dijo esa?") as WhatsAppVoiceOutcome.Completed
+        assertTrue(outcome.speech.contains("No encontré") || outcome.speech.contains("¿A cuál"))
+    }
+
     @Test fun `parsea variantes naturales preservando literalmente el cuerpo`() {
         listOf("Dile", "Avísale", "Mándale", "Escríbele").forEach { verb ->
             assertEquals(

@@ -3,6 +3,7 @@ package com.cadria.app.messaging
 import com.cadria.app.messaging.whatsapp.WhatsAppMessageSnapshot
 import com.cadria.app.messaging.whatsapp.WhatsAppNotificationParser
 import com.cadria.app.messaging.whatsapp.WhatsAppNotificationSnapshot
+import com.cadria.app.notifications.NotificationAccessStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +11,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WhatsAppMessagingTest {
+    @Test
+    fun `estado del listener refleja conexion desconexion y reconexion`() {
+        NotificationAccessStatus.onDisconnected()
+        assertFalse(NotificationAccessStatus.isConnected())
+        NotificationAccessStatus.onConnected()
+        assertTrue(NotificationAccessStatus.isConnected())
+        NotificationAccessStatus.onDisconnected()
+        assertFalse(NotificationAccessStatus.isConnected())
+        NotificationAccessStatus.onConnected()
+        assertTrue(NotificationAccessStatus.isConnected())
+    }
+
     @Test
     fun `parsea mensaje individual visible`() {
         val parsed = parse(title = "Mamá ❤️", text = "Ya llegué")
@@ -107,9 +120,33 @@ class WhatsAppMessagingTest {
         var now = 1_000L
         val repository = RecentConversationRepository(retentionMillis = 100, now = { now })
         repository.upsert(parse(title = "Mamá", text = "Hola", postTime = 950))
+        repository.onNotificationRemoved("key")
         now = 1_101
 
         assertTrue(repository.conversations().isEmpty())
+    }
+
+    @Test
+    fun `notificacion activa sobrevive al ttl y se recupera al reconectar`() {
+        var now = 1_000L
+        val repository = RecentConversationRepository(retentionMillis = 100, now = { now })
+        val active = parse(title = "Mamá", text = "Hola", postTime = 900)
+
+        repository.replaceActive(listOf(active))
+        now = 5_000
+
+        assertEquals("Hola", repository.conversations().single().messages.single().text)
+    }
+
+    @Test
+    fun `reconexion invalida acciones viejas pero carga las activas actuales`() {
+        val repository = repository()
+        repository.upsert(parse(title = "Anterior", text = "Viejo", key = "old"))
+
+        repository.replaceActive(listOf(parse(title = "Mamá", text = "Nuevo", key = "new")))
+
+        assertNull(repository.conversation("com.whatsapp:anterior")?.activeNotificationKey)
+        assertEquals("new", repository.conversation("com.whatsapp:mama")?.activeNotificationKey)
     }
 
     @Test

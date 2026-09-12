@@ -73,7 +73,11 @@ class RecentConversationRepository(
     private fun pruneLocked() {
         val cutoff = now() - retentionMillis
         val retained = conversations.mapValues { (_, conversation) ->
-            val messages = conversation.messages.filter { it.timestamp >= cutoff }
+            // Android puede mantener activa una notificación cuyo timestamp interno
+            // de MessagingStyle sea anterior al TTL. Mientras siga activa continúa
+            // siendo consultable; al retirarse vuelve a aplicar el TTL normal.
+            val messages = if (conversation.activeNotificationKey != null) conversation.messages
+            else conversation.messages.filter { it.timestamp >= cutoff }
             conversation.copy(messages = messages, lastUpdated = messages.maxOfOrNull { it.timestamp } ?: 0L)
         }.filterValues { it.messages.isNotEmpty() }
         conversations.clear()

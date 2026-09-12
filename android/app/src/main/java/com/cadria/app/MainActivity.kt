@@ -173,6 +173,42 @@ fun ChatScreen(incomingIntent: Intent? = null) {
         val text = message.trim()
         if (text.isEmpty() || isLoading) return
 
+        // El texto escrito y la voz deben atravesar la misma frontera local de
+        // privacidad. Las consultas y acciones claras de WhatsApp nunca llegan
+        // al backend ni a Gemini.
+        if (!originatedFromVoice) {
+            when (val local = WhatsAppVoiceServices.session.handle(text, newWhatsAppMessages)) {
+                WhatsAppVoiceOutcome.NotHandled -> Unit
+                is WhatsAppVoiceOutcome.Prompt,
+                is WhatsAppVoiceOutcome.RetryConfirmation,
+                is WhatsAppVoiceOutcome.Completed,
+                -> {
+                    if (showUserMessage) messages = messages + ChatMessage(text, isUser = true)
+                    input = ""
+                    val speech = when (local) {
+                        is WhatsAppVoiceOutcome.Prompt -> local.speech
+                        is WhatsAppVoiceOutcome.RetryConfirmation -> local.speech
+                        is WhatsAppVoiceOutcome.Completed -> local.speech
+                        else -> error("unreachable")
+                    }
+                    messages = messages + ChatMessage(speech, isUser = false)
+                    return
+                }
+                is WhatsAppVoiceOutcome.NewMessageConfirmed -> {
+                    if (showUserMessage) messages = messages + ChatMessage(text, isUser = true)
+                    input = ""
+                    messages = messages + ChatMessage(local.speech, isUser = false)
+                    val launchError = when (whatsAppLauncher.launch(local.prepared)) {
+                        WhatsAppLaunchResult.OPENED -> null
+                        WhatsAppLaunchResult.NOT_AVAILABLE -> "WhatsApp ya no está disponible."
+                        WhatsAppLaunchResult.FAILED -> "No pude abrir WhatsApp."
+                    }
+                    launchError?.let { messages = messages + ChatMessage(it, isUser = false) }
+                    return
+                }
+            }
+        }
+
         if (showUserMessage) messages = messages + ChatMessage(text, isUser = true)
         input = ""
         isLoading = true

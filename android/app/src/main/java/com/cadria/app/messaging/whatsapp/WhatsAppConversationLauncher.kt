@@ -24,6 +24,7 @@ class WhatsAppConversationLauncher(private val context: Context) {
         const val BUSINESS_PACKAGE = "com.whatsapp.w4b"
 
         fun clickToChatUrl(phoneDigits: String, message: String): String {
+            if (message.isBlank()) return "https://wa.me/$phoneDigits"
             val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name()).replace("+", "%20")
             return "https://wa.me/$phoneDigits?text=$encoded"
         }

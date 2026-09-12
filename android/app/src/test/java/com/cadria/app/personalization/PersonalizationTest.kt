@@ -88,6 +88,25 @@ class PersonalizationTest {
         assertEquals("Mi proyecto principal se llama CadrIA", controller.takeConfirmedProfile())
         assertNull(controller.takeConfirmedProfile())
     }
+    @Test fun `variantes declarativas de nombre requieren confirmacion y las explicitas pasan a Memory V1`() {
+        listOf("Me llamo Cristian", "Mi nombre es Cristian", "Puedes llamarme Cristian").forEach { phrase ->
+            val controller = PersonalizationController(PersonalizationStore(), Directory(emptyList()))
+            assertTrue(controller.handle(phrase)!!.awaitingFollowUp)
+            assertNull(controller.takeConfirmedProfile())
+            controller.handle("sí")
+            assertEquals(phrase, controller.takeConfirmedProfile())
+        }
+        listOf(
+            "Recuerda que me llamo Cristian",
+            "Recuerda que mi nombre es Cristian",
+            "Recuerda que puedes llamarme Cristian",
+            "Quiero que recuerdes que me llamo Cristian",
+        ).forEach { phrase ->
+            val controller = PersonalizationController(PersonalizationStore(), Directory(emptyList()))
+            assertNull(controller.handle(phrase))
+            assertNull(controller.takeConfirmedProfile())
+        }
+    }
     @Test fun `no guarda secretos ni publica estado si falla persistencia`() {
         val store = PersonalizationStore()
         assertTrue(runCatching { store.savePlace("trabajo", "password secreto") }.isFailure)

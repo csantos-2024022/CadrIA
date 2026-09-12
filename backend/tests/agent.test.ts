@@ -79,6 +79,37 @@ describe("runAgent", () => {
     expect(provider.calls).toHaveLength(1);
   });
 
+  it("procesa nombres explícitos en Memory V1 sin enviar el perfil a Gemini", async () => {
+    const records: MemoryRecord[] = [];
+    const repository: MemoryRepository = {
+      upsert: async (scope, draft) => {
+        const existing = records.find(item => item.scope === scope && item.normalizedKey === draft.normalizedKey);
+        if (existing) {
+          Object.assign(existing, draft);
+          return { record: existing, created: false };
+        }
+        const record: MemoryRecord = {
+          id: records.length + 1, scope, ...draft,
+          createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        };
+        records.push(record);
+        return { record, created: true };
+      },
+      list: async () => records,
+      softDelete: async () => false,
+      updateValue: async () => null,
+      softDeleteAll: async () => 0,
+    };
+    const provider = new MockProvider([]);
+    const result = await runAgent(provider, "Recuerda que me llamo Cristian", {
+      memoryService: new MemoryService(repository),
+    });
+    expect(result.reply).toBe("Lo recordaré.");
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ normalizedKey: "nombre preferido", value: "Cristian" });
+    expect(provider.calls).toHaveLength(0);
+  });
+
   it("mantiene la petición actual por encima de una preferencia recordada", async () => {
     const provider = new MockProvider([{ text: "Te recomiendo algo azul.", stopReason: "end_turn" }]);
     await runAgent(provider, "recomiéndame algo azul", {
