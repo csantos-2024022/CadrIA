@@ -57,6 +57,8 @@ class AssistantTurnProcessor(
             val deviceState = DeviceStateController(AndroidDeviceStateProvider(context))
             val apps = AppActionController()
             val capabilities = CapabilityController()
+            val scheduledActions = com.cadria.app.scheduled.ScheduledActionConversationController()
+            val smartReplies = com.cadria.app.messaging.smartreply.SmartReplyController()
             return AssistantTurnProcessor(
             sendMessage = BackendClient::sendMessage,
             executeAction = { DeviceActionExecutor.execute(context, it, executionMode) },
@@ -65,7 +67,7 @@ class AssistantTurnProcessor(
                 val personalResponse = personalization.handle(message)
                 val confirmed = personalization.takeConfirmedProfile()
                 if (confirmed != null) BackendClient.sendMessage("Recuerda que $confirmed").getOrElse { ChatResponse("No pude guardar tu perfil ahora.") }
-                else personalResponse ?: routines.handle(message) ?: deviceState.handle(message) ?: apps.handle(message) ?: capabilities.handle(message) ?: localContacts.handle(message)
+                else personalResponse ?: smartReplies.handle(message) ?: scheduledActions.handle(message) ?: routines.handle(message) ?: deviceState.handle(message) ?: apps.handle(message) ?: capabilities.handle(message) ?: localContacts.handle(message)
             },
             )
         }

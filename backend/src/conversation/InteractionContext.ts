@@ -1,4 +1,4 @@
-export type InteractionDomain = "CALENDAR" | "WEB" | "CONTACTS" | "NOTIFICATIONS" | "MEDIA" | "MUSIC" | "REMINDERS";
+export type InteractionDomain = "CALENDAR" | "WEB" | "CONTACTS" | "NOTIFICATIONS" | "MEDIA" | "MUSIC" | "REMINDERS" | "SCHEDULED_ACTIONS" | "SMART_REPLIES";
 export type ContextEntity = { id: string; label: string; detail?: string; type?: "SONG" | "ARTIST" | "WEB_RESULT" | "EVENT" | "CONTACT" | "PLACE" | "CONVERSATION" };
 export type ConversationTurn = { user: string; assistant: string; updatedAt: number };
 

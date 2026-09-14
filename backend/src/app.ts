@@ -5,6 +5,7 @@ import { notificationRoutes } from "./routes/notifications.js";
 import { oauthRoutes } from "./routes/oauth.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { appAuthHook } from "./security/appAuth.js";
+import { smartReplyRoutes } from "./routes/smartReplies.js";
 
 /**
  * Construye la app de Fastify sin arrancar el servidor (sin abrir puerto).
@@ -33,6 +34,7 @@ export async function buildApp(
   });
 
   await chatRoutes(app, provider);
+    await smartReplyRoutes(app, provider);
     await notificationRoutes(app);
     await oauthRoutes(app);
     await memoryRoutes(app);

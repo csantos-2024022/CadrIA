@@ -62,6 +62,12 @@ class WhatsAppVoiceSession(
         text: String,
         newMessages: NewWhatsAppMessageController? = null,
     ): WhatsAppVoiceOutcome = synchronized(lock) {
+        if (com.cadria.app.messaging.smartreply.SmartReplyController.isSmartReplyCommand(
+                text, generalContext.current()?.currentDomain == com.cadria.app.conversation.InteractionDomain.SMART_REPLIES,
+            )
+        ) {
+            return@synchronized WhatsAppVoiceOutcome.NotHandled
+        }
         if (pending?.expiresAt?.let { it <= now() } == true) {
             pending = null
             return@synchronized WhatsAppVoiceOutcome.Completed("La respuesta pendiente expiró.")
@@ -93,6 +99,32 @@ class WhatsAppVoiceSession(
                 "No tengo información fiable sobre llamadas perdidas disponible.",
             )
         }
+    }
+
+    fun prepareSuggestedReply(
+        conversationId: String,
+        message: String,
+        newMessages: NewWhatsAppMessageController?,
+    ): WhatsAppVoiceOutcome = synchronized(lock) {
+        val conversation = conversations().singleOrNull { it.id == conversationId }
+            ?: return@synchronized WhatsAppVoiceOutcome.Completed("La conversación ya no está disponible.")
+        val prepared = replyController.prepare(conversation.id, message)
+        val attempt = prepared.attempt
+        if (attempt == null) {
+            return@synchronized prepareNewMessageLocked(
+                WhatsAppVoiceCommand.NewMessage(conversation.title ?: "la conversación", null, message),
+                newMessages,
+            )
+        }
+        val timestamp = now()
+        val recipient = conversation.title ?: "la conversación"
+        pending = PendingMessage(
+            UUID.randomUUID().toString(), conversation.id, attempt.notificationKey, recipient,
+            message, timestamp, timestamp + ttlMillis,
+            PendingMessageState.AWAITING_CONFIRMATION, attempt,
+        )
+        context = ConversationContext(conversation.id, attempt.notificationKey, timestamp + contextTtlMillis)
+        WhatsAppVoiceOutcome.Prompt("Voy a responderle a $recipient: $message. ¿Lo envío?")
     }
 
     private fun prepareNewMessageLocked(
@@ -437,4 +469,7 @@ object WhatsAppVoiceServices {
         generalContext = ConversationContextServices.store,
         notificationAccessAvailable = NotificationAccessStatus::isConnected,
     )
+
+    fun resolveConversation(query: String): ConversationMatch =
+        aliasMatcher?.invoke(query) ?: MessagingStore.conversations.messagesFor(query)
 }

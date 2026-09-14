@@ -22,7 +22,7 @@ data class ConversationContextSnapshot(
     val updatedAt: Long,
 )
 
-enum class InteractionDomain { CONTACTS, NOTIFICATIONS, REMINDERS, CALENDAR, WEB, MEDIA, MUSIC, APPS, ROUTINE }
+enum class InteractionDomain { CONTACTS, NOTIFICATIONS, REMINDERS, SCHEDULED_ACTIONS, SMART_REPLIES, CALENDAR, WEB, MEDIA, MUSIC, APPS, ROUTINE }
 data class ContextEntity(val id: String, val label: String, val detail: String? = null, val type: String? = null)
 
 class ConversationContextStore(

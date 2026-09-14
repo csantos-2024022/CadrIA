@@ -23,6 +23,7 @@ data class DeviceAction(
     val videoId: String? = null,
     val text: String? = null,
     val triggerAt: String? = null,
+    val scheduledActionType: String? = null,
 )
 
 data class ChatResponse(
@@ -44,6 +45,8 @@ data class ResponseContextEntity(
     val detail: String? = null,
     val type: String? = null,
 )
+
+data class SmartReplySuggestion(val id: String, val text: String)
 
 object BackendClient {
 
@@ -235,6 +238,30 @@ object BackendClient {
 
             } catch (e: Exception) {
                 Result.failure(e)
+            }
+        }
+
+    suspend fun generateSmartReplies(message: String): Result<List<SmartReplySuggestion>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = URL("$BASE_URL/smart-replies").openConnection() as HttpURLConnection
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 30_000
+                connection.addCadriaAuthorization()
+                configureAndWriteJsonRequest(
+                    connection, "POST",
+                    JSONObject().put("message", message.take(500)).toString().toByteArray(Charsets.UTF_8),
+                )
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val response = stream.bufferedReader().readText()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val array = JSONObject(response).getJSONArray("suggestions")
+                List(array.length()) { index ->
+                    val item = array.getJSONObject(index)
+                    SmartReplySuggestion(item.getString("id"), item.getString("text"))
+                }.take(3)
             }
         }
 

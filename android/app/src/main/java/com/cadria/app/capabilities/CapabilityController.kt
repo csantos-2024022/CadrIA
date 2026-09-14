@@ -20,7 +20,7 @@ class CapabilityController {
 
     private fun summary(values: List<com.cadria.app.ui.features.FeatureHelp>, prefix: String = "Puedo") : String {
         val names = values.map { it.title }.distinct()
-        return "$prefix ayudarte con ${names.take(10).joinToString(", ")}${if (names.size > 10) " y otras funciones" else ""}. Puedes preguntarme cómo usar cualquiera de ellas."
+        return "$prefix ayudarte con ${names.take(12).joinToString(", ")}${if (names.size > 12) " y otras funciones" else ""}. Puedes preguntarme cómo usar cualquiera de ellas."
     }
     private companion object {
         val GENERAL = setOf("que puedes hacer", "que funciones tienes", "dime tus funciones", "como puedes ayudarme")

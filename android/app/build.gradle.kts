@@ -73,8 +73,8 @@ android {
         applicationId = "com.cadria.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.1.2-rc1"
+        versionCode = 5
+        versionName = "1.1.2-rc2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

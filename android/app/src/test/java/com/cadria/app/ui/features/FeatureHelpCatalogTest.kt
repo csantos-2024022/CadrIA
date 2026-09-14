@@ -19,6 +19,6 @@ class FeatureHelpCatalogTest {
     }
 
     @Test fun `catalog covers every feature rendered on the functions screen`() {
-        assertEquals(setOf("whatsapp", "calls", "youtube_music", "media_controls", "reminders", "routines", "alarms", "timers", "calendar", "web_search", "conversation", "contextual_memory", "gmail", "flashlight", "volume", "battery", "apps", "device_status", "navigation"), features.map { it.id }.toSet())
+        assertEquals(setOf("whatsapp", "calls", "youtube_music", "media_controls", "reminders", "scheduled_actions", "smart_replies", "routines", "alarms", "timers", "calendar", "web_search", "conversation", "contextual_memory", "gmail", "flashlight", "volume", "battery", "apps", "device_status", "navigation"), features.map { it.id }.toSet())
     }
 }

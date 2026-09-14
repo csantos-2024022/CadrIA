@@ -229,6 +229,15 @@ class WhatsAppVoiceSessionTest {
         assertEquals(1, fixture.target.dispatches)
     }
 
+    @Test fun `respuesta sugerida reutiliza RemoteInput y exige confirmacion`() {
+        val fixture = Fixture()
+        val prepared = fixture.session.prepareSuggestedReply("mamá", "Sí, ya voy.", null)
+        assertTrue(prepared is WhatsAppVoiceOutcome.Prompt)
+        assertEquals(0, fixture.target.dispatches)
+        assertEquals(WhatsAppVoiceOutcome.Completed("Listo"), fixture.session.handle("sí"))
+        assertEquals(1, fixture.target.dispatches)
+    }
+
     @Test fun `confirmacion negativa cancela sin enviar`() {
         val fixture = Fixture()
         fixture.session.handle("Responde a mamá que ya voy")

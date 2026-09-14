@@ -22,6 +22,12 @@ import com.cadria.app.reminders.ReminderController
 import com.cadria.app.apps.SafeIntentLauncher
 import com.cadria.app.device.state.AndroidDeviceStateProvider
 import com.cadria.app.device.state.BluetoothState
+import com.cadria.app.scheduled.ScheduledActionController
+import com.cadria.app.messaging.whatsapp.NewWhatsAppMessageController
+import com.cadria.app.messaging.whatsapp.WhatsAppConversationLauncher
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceOutcome
+import com.cadria.app.messaging.whatsapp.WhatsAppVoiceServices
+import com.cadria.app.contacts.AndroidContactRepository
 
 
 data class DeviceActionResult(
@@ -55,6 +61,23 @@ object DeviceActionExecutor {
             )
 
             "CREATE_REMINDER", "LIST_REMINDERS", "CANCEL_REMINDER" -> ReminderController(context).execute(action)
+
+            "CREATE_SCHEDULED_ACTION", "LIST_SCHEDULED_ACTIONS", "CANCEL_SCHEDULED_ACTION" ->
+                ScheduledActionController(context).execute(action)
+
+            "PREPARE_SMART_REPLY" -> {
+                val conversationId = action.query.orEmpty()
+                val text = action.text.orEmpty()
+                val launcher = WhatsAppConversationLauncher(context)
+                val newMessages = NewWhatsAppMessageController(AndroidContactRepository(context), launcher::availability)
+                when (val outcome = WhatsAppVoiceServices.session.prepareSuggestedReply(conversationId, text, newMessages)) {
+                    is WhatsAppVoiceOutcome.Prompt -> DeviceActionResult(true, outcome.speech)
+                    is WhatsAppVoiceOutcome.Completed -> DeviceActionResult(false, outcome.speech)
+                    is WhatsAppVoiceOutcome.RetryConfirmation -> DeviceActionResult(false, outcome.speech)
+                    is WhatsAppVoiceOutcome.NewMessageConfirmed -> DeviceActionResult(false, outcome.speech)
+                    WhatsAppVoiceOutcome.NotHandled -> DeviceActionResult(false, "No pude preparar la respuesta.")
+                }
+            }
 
             "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_PLAY_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS" -> {
                 val command = when (action.type) {
